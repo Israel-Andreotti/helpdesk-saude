@@ -66,7 +66,7 @@ class AtribuirChamadoTests(TestCase):
 
         self.chamado.refresh_from_db()
         self.assertIsNone(self.chamado.atendente)
-        self.assertIn('Selecione um técnico válido para reatribuir o chamado.', mensagens(resposta))
+        self.assertIn('Selecione um técnico válido para atribuir o chamado.', mensagens(resposta))
 
     def test_tecnico_desativado_nao_aparece_nem_recebe_chamado(self):
         self.tecnico_b.is_active = False
@@ -80,7 +80,7 @@ class AtribuirChamadoTests(TestCase):
 
         self.chamado.refresh_from_db()
         self.assertIsNone(self.chamado.atendente)
-        self.assertIn('Selecione um técnico válido para reatribuir o chamado.', mensagens(resposta))
+        self.assertIn('Selecione um técnico válido para atribuir o chamado.', mensagens(resposta))
 
 
 class AtribuirChamadoConcorrenciaTests(TransactionTestCase):

@@ -81,11 +81,19 @@ class GestaoDeUsuariosTests(TestCase):
         self.assertTrue(usuario.is_active)
 
     def test_nao_desativa_a_propria_conta(self):
-        resposta = self.c.post(reverse('usuarios:toggle_ativo', args=[self.tecnico.pk]), follow=True)
+        admin = criar_admin()
+        resposta = cliente(admin).post(reverse('usuarios:toggle_ativo', args=[admin.pk]), follow=True)
 
+        admin.refresh_from_db()
+        self.assertTrue(admin.is_active)
+        self.assertIn('Você não pode desativar a própria conta.', mensagens(resposta))
+
+        # O técnico nem chega a essa regra: contas de técnico só são alteradas por um administrador.
+        with self.assertLogs('usuarios.auditoria', level='WARNING'):
+            resposta = self.c.post(reverse('usuarios:toggle_ativo', args=[self.tecnico.pk]))
+        self.assertEqual(resposta.status_code, 403)
         self.tecnico.refresh_from_db()
         self.assertTrue(self.tecnico.is_active)
-        self.assertIn('Você não pode desativar a própria conta.', mensagens(resposta))
 
     def test_superadministrador_protegido_e_oculto(self):
         super_admin = criar_admin(super_admin=True)

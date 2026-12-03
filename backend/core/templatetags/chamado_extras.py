@@ -6,6 +6,7 @@ STATUS_CLASSES = {
     'aberto': 'status-aberto',
     'em_andamento': 'status-andamento',
     'aguardando_solicitante': 'status-aguardando',
+    'aguardando_fornecedor': 'status-fornecedor',
     'fechado': 'status-fechado',
 }
 
@@ -85,6 +86,20 @@ def tipo_badge(tipo, rotulo=None):
     return {'tipo': tipo, 'rotulo': rotulo}
 
 
+@register.inclusion_tag('chamados/_impacto_badge.html')
+def impacto_badge(impacto, prefixo=False, vazio=False):
+    """Selo do impacto do incidente (ícone + texto + cor por nível; "Vários setores" em destaque).
+    `prefixo` escreve "Impacto: ..."; `vazio` mostra "—" quando não há impacto (requisições, antigos)."""
+    from chamados.models import DESCRICAO_IMPACTO, ICONE_IMPACTO, Impacto
+
+    if impacto not in Impacto.values:
+        return {'impacto': '', 'vazio': vazio, 'vazio_titulo': 'Sem impacto informado (requisição ou chamado antigo)'}
+    return {
+        'impacto': impacto, 'rotulo': Impacto(impacto).label, 'descricao': DESCRICAO_IMPACTO[impacto],
+        'icone': ICONE_IMPACTO[impacto], 'prefixo': prefixo,
+    }
+
+
 
 @register.filter
 def sla_distancia(chamado):
@@ -100,6 +115,43 @@ def sla_distancia(chamado):
     horas, minutos = divmod(resto, 60)
     if dias:
         return f'{dias}d {horas}h' if horas else f'{dias}d'
+    if horas:
+        return f'{horas}h {minutos}min' if minutos else f'{horas}h'
+    return f'{minutos}min'
+
+
+@register.filter
+def sla_distancia_extenso(chamado):
+    """Como sla_distancia, mas por extenso e arredondado para leitura rápida no resumo do chamado:
+    "43 dias", "1 dia", "5h 20min", "12 min"."""
+    from django.utils import timezone
+
+    if not chamado.prazo_sla:
+        return ''
+    referencia = chamado.sla_pausado_em or timezone.now()
+    minutos = int(abs((chamado.prazo_sla - referencia).total_seconds()) // 60)
+    dias = minutos // (24 * 60)
+    if dias:
+        return f'{dias} dia{"s" if dias != 1 else ""}'
+    horas, minutos = divmod(minutos, 60)
+    if horas:
+        return f'{horas}h {minutos}min' if minutos else f'{horas}h'
+    return f'{minutos} min'
+
+
+@register.filter
+def tempo_ate(data):
+    """Tempo que falta até `data` em horas e minutos ("23h 58min", "24h", "5min"), sem dias,
+    para frases como "nas próximas 23h 58min". Vazio se não houver data ou ela já passou."""
+    from django.utils import timezone
+
+    if not data:
+        return ''
+    segundos = (data - timezone.now()).total_seconds()
+    if segundos <= 0:
+        return ''
+    minutos = max(1, int(segundos // 60))
+    horas, minutos = divmod(minutos, 60)
     if horas:
         return f'{horas}h {minutos}min' if minutos else f'{horas}h'
     return f'{minutos}min'

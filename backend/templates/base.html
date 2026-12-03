@@ -60,9 +60,29 @@
 
     <main class="container-fluid px-4 pb-5">
         {% if messages %}
-            {% for message in messages %}
-                <div class="alert alert-{{ message.tags }}">{{ message }}</div>
-            {% endfor %}
+        {# Confirmações (sucesso) viram toast que some sozinho; erros e avisos ficam fixos até sair da página. #}
+        <div class="toast-container position-fixed top-0 end-0 p-3 hd-toasts-mensagens" aria-live="polite" aria-atomic="true">
+            {% for message in messages %}{% if message.level == DEFAULT_MESSAGE_LEVELS.SUCCESS %}
+            <div class="toast align-items-center text-bg-success border-0" role="status" data-hd-mensagem>
+                <div class="d-flex">
+                    <div class="toast-body"><i class="bi bi-check-circle-fill me-1"></i> {{ message }}</div>
+                    <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Fechar"></button>
+                </div>
+            </div>
+            {% endif %}{% endfor %}
+        </div>
+        {% for message in messages %}{% if message.level != DEFAULT_MESSAGE_LEVELS.SUCCESS %}
+        <div class="alert alert-{% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}danger{% else %}{{ message.level_tag }}{% endif %}" role="alert">{{ message }}</div>
+        {% endif %}{% endfor %}
+        <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            if (!window.bootstrap) return;
+            document.querySelectorAll('[data-hd-mensagem]').forEach(function (toast) {
+                toast.addEventListener('hidden.bs.toast', function () { toast.remove(); });
+                bootstrap.Toast.getOrCreateInstance(toast, { autohide: true, delay: 4000 }).show();
+            });
+        });
+        </script>
         {% endif %}
         {% block content %}{% endblock %}
     </main>

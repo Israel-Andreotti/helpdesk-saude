@@ -127,6 +127,12 @@
             <div class="hd-kpi-rotulo">Nível de serviço (SLA)</div>
             <div class="hd-kpi-valor">{% if dados.nivel_servico is not None %}{{ dados.nivel_servico }}%{% else %}—{% endif %}</div>
             <div class="hd-kpi-legenda">fechados dentro do prazo · base {{ dados.nivel_servico_base }}</div>
+            {% if dados.violacoes_sla %}
+            {# O SLA não pausa esperando fornecedor: aqui só se explica quantas violações vieram dessa espera. #}
+            <div class="hd-kpi-legenda" title="Violações cujo prazo venceu enquanto o chamado aguardava um fornecedor">
+                {{ dados.violacoes_sla }} violaç{{ dados.violacoes_sla|pluralize:"ão,ões" }} · {{ dados.violacoes_fornecedor }} aguardando fornecedor
+            </div>
+            {% endif %}
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl-3">

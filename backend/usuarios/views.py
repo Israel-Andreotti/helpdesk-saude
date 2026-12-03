@@ -6,6 +6,7 @@ from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import F, Q
 from django.http import Http404
@@ -18,6 +19,7 @@ from django.views.generic import CreateView, ListView, UpdateView, View
 from core.mixins import AdministradorRequiredMixin, AtendenteRequiredMixin, BuscaObrigatoriaMixin
 
 from .ativacao import gerar_link_ativacao
+from .auditoria import auditoria, quem
 from .forms import AtivarContaForm, LoginForm, SetorForm, TrocarSenhaForm, UsuarioCadastroForm, UsuarioEditarForm
 from .models import Setor, Usuario
 
@@ -92,6 +94,7 @@ class TrocarSenhaView(LoginRequiredMixin, auth_views.PasswordChangeView):
         response = super().form_valid(form)
         self.request.user.deve_trocar_senha = False
         self.request.user.save(update_fields=['deve_trocar_senha'])
+        auditoria.info('Senha trocada pelo próprio usuário %s.', quem(self.request.user))
         return response
 
     def get_success_url(self):
@@ -142,6 +145,11 @@ class UsuarioCadastroView(AtendenteRequiredMixin, CreateView):
             })
         return initial
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['editor'] = self.request.user
+        return kwargs
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['solicitacao'] = self.solicitacao
@@ -152,9 +160,13 @@ class UsuarioCadastroView(AtendenteRequiredMixin, CreateView):
         from chamados.models import EventoChamado
 
         usuario = form.save()
+        auditoria.info(
+            'Usuário %s criado com perfil "%s" por %s (pedido do chamado %s).',
+            quem(usuario), usuario.perfil, quem(self.request.user), self.solicitacao.chamado.codigo,
+        )
         solicitacao = self.solicitacao
         solicitacao.usuario = usuario
-        solicitacao.link_ativacao = gerar_link_ativacao(usuario)
+        solicitacao.link_ativacao = gerar_link_ativacao(usuario, por=self.request.user)
         solicitacao.link_gerado_em = timezone.now()
         solicitacao.save(update_fields=['usuario', 'link_ativacao', 'link_gerado_em'])
         chamado = solicitacao.chamado
@@ -179,27 +191,67 @@ class UsuarioCadastroView(AtendenteRequiredMixin, CreateView):
         self.object.set_password(senha_temporaria)
         self.object.deve_trocar_senha = True
         self.object.save()
+        auditoria.info(
+            'Usuário %s criado com perfil "%s" por %s, com senha temporária (troca obrigatória no 1º login).',
+            quem(self.object), self.object.perfil, quem(self.request.user),
+        )
         return render(self.request, 'usuarios/usuario_resumo.html', {
             'usuario': self.object,
             'senha_temporaria': senha_temporaria,
         })
 
 
-class UsuarioEditarView(AtendenteRequiredMixin, UpdateView):
+class GerenciarUsuarioMixin(AtendenteRequiredMixin):
+    """Ações sobre a conta de outro usuário (editar, resetar senha, ativar/desativar). Além do perfil
+    de quem acessa (AtendenteRequiredMixin), confere no servidor se ele pode mexer naquela conta
+    (`Usuario.pode_gerenciar`): técnico só gerencia solicitantes; superadministrador, ninguém."""
+
+    acao = ''
+    mensagem_super_admin = ''
+
+    def dispatch(self, request, *args, **kwargs):
+        if not self.test_func():
+            return self.handle_no_permission()
+        self.alvo = get_object_or_404(Usuario, pk=kwargs['pk'])
+        if self.alvo.super_admin:
+            auditoria.warning(
+                'Negado (%s): %s tentou alterar o superadministrador %s.', self.acao, quem(request.user), quem(self.alvo),
+            )
+            messages.error(request, self.mensagem_super_admin)
+            return redirect('usuarios:list')
+        if not request.user.pode_gerenciar(self.alvo):
+            auditoria.warning(
+                'Negado (%s): %s, perfil "%s", não pode alterar a conta %s, perfil "%s".',
+                self.acao, quem(request.user), request.user.perfil, quem(self.alvo), self.alvo.perfil,
+            )
+            raise PermissionDenied('Só um administrador pode alterar contas de técnicos e administradores.')
+        return super().dispatch(request, *args, **kwargs)
+
+
+class UsuarioEditarView(GerenciarUsuarioMixin, UpdateView):
     model = Usuario
     form_class = UsuarioEditarForm
     template_name = 'usuarios/usuario_editar.html'
     success_url = reverse_lazy('usuarios:list')
+    acao = 'edição'
+    mensagem_super_admin = 'Contas de superadministrador não podem ser editadas por aqui.'
 
-    def dispatch(self, request, *args, **kwargs):
-        usuario = get_object_or_404(Usuario, pk=kwargs['pk'])
-        if usuario.super_admin:
-            messages.error(request, 'Contas de superadministrador não podem ser editadas por aqui.')
-            return redirect('usuarios:list')
-        return super().dispatch(request, *args, **kwargs)
+    def get_object(self, queryset=None):
+        return self.alvo
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['editor'] = self.request.user
+        return kwargs
 
     def form_valid(self, form):
+        perfil_anterior = form.initial.get('perfil')
         response = super().form_valid(form)
+        if 'perfil' in form.changed_data:
+            auditoria.info(
+                'Perfil de %s alterado de "%s" para "%s" por %s.',
+                quem(self.object), perfil_anterior, self.object.perfil, quem(self.request.user),
+            )
         messages.success(self.request, f'Cadastro de {self.object} atualizado.')
         return response
 
@@ -246,20 +298,24 @@ class UsuarioListView(AtendenteRequiredMixin, BuscaObrigatoriaMixin, ListView):
         context = super().get_context_data(**kwargs)
         context['perfil_choices'] = Usuario.Perfil.choices
         context['setores'] = Setor.objects.order_by('nome')
+        context['gerenciaveis'] = {u.pk for u in context['usuarios'] if self.request.user.pode_gerenciar(u)}
         return context
 
 
-class UsuarioToggleAtivoView(AtendenteRequiredMixin, View):
+class UsuarioToggleAtivoView(GerenciarUsuarioMixin, View):
+    acao = 'ativação/desativação'
+    mensagem_super_admin = 'Contas de superadministrador não podem ser desativadas.'
+
     def post(self, request, pk):
-        usuario = get_object_or_404(Usuario, pk=pk)
-        if usuario.super_admin:
-            messages.error(request, 'Contas de superadministrador não podem ser desativadas.')
-            return redirect('usuarios:list')
+        usuario = self.alvo
         if usuario == request.user:
             messages.error(request, 'Você não pode desativar a própria conta.')
             return redirect('usuarios:editar', pk=usuario.pk)
         usuario.is_active = not usuario.is_active
         usuario.save(update_fields=['is_active'])
+        auditoria.info(
+            'Conta %s %s por %s.', quem(usuario), 'reativada' if usuario.is_active else 'desativada', quem(request.user),
+        )
         if usuario.is_active:
             messages.success(request, f'{usuario} reativado.')
         else:
@@ -267,16 +323,20 @@ class UsuarioToggleAtivoView(AtendenteRequiredMixin, View):
         return redirect('usuarios:editar', pk=usuario.pk)
 
 
-class UsuarioResetarSenhaView(AtendenteRequiredMixin, View):
+class UsuarioResetarSenhaView(GerenciarUsuarioMixin, View):
+    acao = 'reset de senha'
+    mensagem_super_admin = 'A senha de uma conta de superadministrador não pode ser resetada por aqui.'
+
     def post(self, request, pk):
-        usuario = get_object_or_404(Usuario, pk=pk)
-        if usuario.super_admin:
-            messages.error(request, 'A senha de uma conta de superadministrador não pode ser resetada por aqui.')
-            return redirect('usuarios:list')
+        usuario = self.alvo
         senha_temporaria = gerar_senha_temporaria()
         usuario.set_password(senha_temporaria)
         usuario.deve_trocar_senha = True
-        usuario.save()
+        usuario.save(update_fields=['password', 'deve_trocar_senha'])
+        auditoria.info(
+            'Senha de %s resetada por %s: senha temporária gerada, troca obrigatória no próximo login.',
+            quem(usuario), quem(request.user),
+        )
         return render(request, 'usuarios/usuario_resumo.html', {
             'usuario': usuario,
             'senha_temporaria': senha_temporaria,
@@ -334,6 +394,7 @@ class AtivarContaView(auth_views.PasswordResetConfirmView):
 
         response = super().form_valid(form)
         usuario = form.user
+        auditoria.info('Conta %s ativada: o próprio usuário criou a senha pelo link de ativação.', quem(usuario))
         solicitacao = SolicitacaoUsuario.objects.select_related('chamado').filter(
             usuario=usuario, ativado_em__isnull=True
         ).first()

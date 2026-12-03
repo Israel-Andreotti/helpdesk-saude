@@ -257,6 +257,7 @@ input[type="password"]::-ms-clear {
 .badge.status-aberto { background-color: #dbeafe; color: #1d4ed8; }
 .badge.status-andamento { background-color: #fef3c7; color: #b45309; }
 .badge.status-aguardando { background-color: #ede9fe; color: #6d28d9; }
+.badge.status-fornecedor { background-color: #ccfbf1; color: #0f766e; }
 .badge.status-resolvido { background-color: #dcfce7; color: #15803d; }
 .badge.status-fechado { background-color: #e2e8f0; color: #475569; }
 .badge.status-danificado { background-color: #fee2e2; color: #b91c1c; }
@@ -748,4 +749,850 @@ button.hd-acao-hover { border: 0; background: transparent; }
     border: 1px solid #fde68a;
     border-radius: .5rem;
     padding: .75rem 1rem;
+}
+
+/* Abrir chamado: passos numerados e seletor de serviço (busca + categorias + lista agrupada). */
+.hd-passo {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    margin: 0 0 1rem;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--hd-text);
+}
+
+.hd-passo-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    background-color: #eff6ff;
+    color: var(--hd-primary);
+    font-size: .875rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.hd-seletor-busca {
+    position: relative;
+}
+
+.hd-seletor-busca > .bi-search {
+    position: absolute;
+    left: 1rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--hd-text-muted);
+    pointer-events: none;
+}
+
+.hd-seletor-busca .form-control {
+    padding-left: 2.75rem;
+    font-size: 1rem;
+}
+
+.hd-chips-rotulo {
+    margin-top: .9rem;
+    font-size: .8125rem;
+    color: var(--hd-text-muted);
+}
+
+.hd-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+    margin: .45rem 0 0;
+}
+
+.hd-chip {
+    border: 1px solid var(--hd-border);
+    background-color: var(--hd-surface);
+    color: var(--hd-text);
+    border-radius: 999px;
+    padding: .3rem .8rem;
+    font-size: .8125rem;
+    line-height: 1.3;
+    transition: background-color .15s, border-color .15s, color .15s;
+}
+
+.hd-chip:hover {
+    border-color: var(--hd-primary);
+    color: var(--hd-primary);
+}
+
+.hd-chip .bi-chevron-down {
+    display: inline-block;
+    font-size: .65rem;
+    margin-left: .1rem;
+    transition: transform .2s;
+}
+
+.hd-chip[aria-expanded="true"] {
+    background-color: var(--hd-primary);
+    border-color: var(--hd-primary);
+    color: #fff;
+}
+
+.hd-chip[aria-expanded="true"] .bi-chevron-down {
+    transform: rotate(180deg);
+}
+
+.hd-chip-todas {
+    border-style: dashed;
+}
+
+.hd-chip-todas[aria-expanded="true"] {
+    border-style: solid;
+}
+
+/* Lista de serviços recolhível: altura 0 ↔ altura do conteúdo, animada (grid 0fr → 1fr). */
+.hd-servicos-painel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows .25s ease, opacity .2s ease, margin-top .25s ease;
+}
+
+.hd-servicos-painel.aberto {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-top: .75rem;
+}
+
+.hd-servicos-painel-interno {
+    min-height: 0;
+    overflow: hidden;
+}
+
+.hd-servicos-painel:not(.aberto) .hd-servicos {
+    visibility: hidden;  /* fora do Tab enquanto recolhida */
+    transition: visibility 0s .25s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hd-servicos-painel,
+    .hd-chip .bi-chevron-down {
+        transition: none;
+    }
+}
+
+.hd-chip:focus-visible,
+.hd-servico:focus-visible {
+    outline: 2px solid var(--hd-primary);
+    outline-offset: 2px;
+}
+
+.hd-servicos {
+    border: 1px solid var(--hd-border);
+    border-radius: .6rem;
+    max-height: 20rem;
+    overflow-y: auto;
+    padding: .25rem 0;
+}
+
+.hd-servicos-grupo + .hd-servicos-grupo {
+    border-top: 1px solid var(--hd-border);
+    margin-top: .25rem;
+    padding-top: .25rem;
+}
+
+.hd-servicos-grupo-titulo {
+    padding: .5rem 1rem .25rem;
+    font-size: .7rem;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: var(--hd-text-muted);
+}
+
+.hd-servico {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    width: 100%;
+    padding: .55rem 1rem;
+    border: 0;
+    background: none;
+    color: var(--hd-text);
+    text-align: left;
+}
+
+.hd-servico:hover,
+.hd-servico:focus-visible {
+    background-color: #eff6ff;
+}
+
+.hd-servico .badge {
+    font-weight: 500;
+    flex-shrink: 0;
+}
+
+.hd-servico-nome mark {
+    padding: 0;
+    background-color: #fef08a;
+    color: inherit;
+    border-radius: 2px;
+}
+
+.hd-servicos-vazio {
+    padding: 1.75rem 1rem 1rem;
+    text-align: center;
+    color: var(--hd-text-muted);
+}
+
+.hd-servicos-vazio > .bi {
+    font-size: 1.5rem;
+    display: block;
+    margin-bottom: .35rem;
+}
+
+.hd-servico-escolhido {
+    display: flex;
+    align-items: center;
+    gap: .85rem;
+    padding: .85rem 1rem;
+    border: 1px solid #bfdbfe;
+    background-color: #eff6ff;
+    border-radius: .6rem;
+}
+
+.hd-servico-escolhido-icone {
+    font-size: 1.5rem;
+    color: var(--hd-primary);
+}
+
+.hd-servico-escolhido-nome {
+    font-weight: 600;
+    font-size: 1.05rem;
+    color: var(--hd-text);
+}
+
+.hd-servico-escolhido-detalhe {
+    font-size: .8125rem;
+    color: var(--hd-text-muted);
+}
+
+.min-w-0 {
+    min-width: 0;
+}
+
+.hd-servico-escolhido #trocarServico {
+    flex-shrink: 0;
+}
+
+/* Celular: categorias numa linha só, com rolagem lateral (só dentro da faixa, não na página). */
+@media (max-width: 575.98px) {
+    .hd-chips {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        margin-left: -1px;
+        padding: 2px 1px;
+    }
+
+    .hd-chips::-webkit-scrollbar {
+        display: none;
+    }
+
+    .hd-chip {
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .hd-servico-escolhido {
+        padding: .75rem;
+        gap: .65rem;
+    }
+
+    .hd-servico-escolhido-icone {
+        font-size: 1.25rem;
+    }
+}
+
+/* Impacto do incidente (abertura de chamado): três cartões clicáveis com radio. */
+.hd-impacto {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: .15rem;
+    height: 100%;
+    padding: .75rem .9rem;
+    border: 1px solid var(--hd-border);
+    border-radius: .6rem;
+    background-color: var(--hd-surface);
+    cursor: pointer;
+    transition: border-color .15s, background-color .15s, box-shadow .15s;
+}
+
+.hd-impacto:hover {
+    border-color: #93c5fd;
+}
+
+.hd-impacto input[type="radio"] {
+    position: absolute;
+    top: .8rem;
+    right: .8rem;
+    accent-color: var(--hd-primary);
+}
+
+.hd-impacto:has(input:checked) {
+    border-color: var(--hd-primary);
+    background-color: #eff6ff;
+    box-shadow: 0 0 0 1px var(--hd-primary);
+}
+
+.hd-impacto:has(input:focus-visible) {
+    outline: 2px solid var(--hd-primary);
+    outline-offset: 2px;
+}
+
+.hd-impacto-icone {
+    font-size: 1.25rem;
+    color: var(--hd-primary);
+}
+
+.hd-impacto-nome {
+    font-weight: 600;
+    color: var(--hd-text);
+}
+
+.hd-impacto-desc {
+    font-size: .8125rem;
+    line-height: 1.35;
+    color: var(--hd-text-muted);
+}
+
+#blocoImpacto legend {
+    float: none;
+}
+
+/* Impacto do incidente: cinza (só eu), azul (meu setor), vermelho cheio (vários setores, eleva a
+   prioridade). Selo na fila/detalhe e painel no detalhe para a equipe. Ícone + texto, nunca só cor. */
+.badge.hd-impacto-badge { font-weight: 600; }
+.badge.impacto-individual { background-color: #f1f5f9; color: #475569; }
+.badge.impacto-setor { background-color: #dbeafe; color: #1e40af; }
+.badge.impacto-varios_setores { background-color: #dc2626; color: #fff; }
+
+.hd-impacto-painel {
+    display: flex;
+    align-items: center;
+    gap: .85rem;
+    padding: .8rem 1rem;
+    border-radius: .6rem;
+    border: 1px solid;
+    border-left-width: 4px;
+}
+
+.hd-impacto-painel-icone { font-size: 1.6rem; line-height: 1; }
+.hd-impacto-painel-titulo { font-weight: 700; }
+
+.hd-impacto-painel.impacto-individual { background-color: #f8fafc; border-color: #cbd5e1; color: #334155; }
+.hd-impacto-painel.impacto-individual .hd-impacto-painel-icone { color: #64748b; }
+.hd-impacto-painel.impacto-setor { background-color: #eff6ff; border-color: #93c5fd; color: #1e3a8a; }
+.hd-impacto-painel.impacto-setor .hd-impacto-painel-icone { color: #2563eb; }
+.hd-impacto-painel.impacto-varios_setores { background-color: #fef2f2; border-color: #f87171; color: #7f1d1d; }
+.hd-impacto-painel.impacto-varios_setores .hd-impacto-painel-icone { color: #dc2626; }
+
+/* ------------------------------------------------------------------ detalhe do chamado
+   Um painel único: cabeçalho (título + ação principal), avisos, conversa à esquerda (descrição fixa,
+   atividades com rolagem própria, compositor e movimentação de ativo) e coluna lateral (SLA,
+   solicitante, dados e ações secundárias). */
+:root {
+    --hd-chamado-raio: .375rem;
+}
+
+/* "Voltar" com a mesma estética do painel: fundo branco, borda e sombra leves, mesmo raio. */
+.btn.hd-voltar {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    line-height: 1.2;
+    font-weight: 600;
+    padding: .35rem .75rem;
+    background-color: var(--hd-surface);
+    border: 1px solid var(--hd-border);
+    border-radius: var(--hd-chamado-raio);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+    color: var(--hd-text);
+}
+
+/* O ícone do Bootstrap Icons vem com vertical-align próprio; no flex ele fica centrado com o texto. */
+.btn.hd-voltar .bi {
+    vertical-align: 0;
+    line-height: 1;
+}
+
+.btn.hd-voltar:hover,
+.btn.hd-voltar:focus-visible {
+    background-color: #f1f5f9;
+    border-color: #cbd5e1;
+    color: var(--hd-text);
+}
+
+.hd-chamado {
+    background: var(--hd-surface);
+    border: 1px solid var(--hd-border);
+    border-radius: var(--hd-chamado-raio);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+
+.hd-chamado-cabecalho {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem 1rem;
+    padding: 1.1rem 1.25rem;
+    border-bottom: 1px solid var(--hd-border);
+}
+
+/* Título "Serviço · Setor" e, à direita, quem atende junto da ação principal. */
+.hd-titulo-setor { font-weight: 500; }
+
+.hd-cabecalho-acao {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+}
+
+.hd-cabecalho-estado {
+    font-size: .875rem;
+    color: var(--hd-text-muted);
+}
+
+.hd-cabecalho-estado strong { color: var(--hd-text); }
+
+.badge.badge-relato { background-color: #e0e7ff; color: #3730a3; }
+
+/* Seção recolhível (movimentar ativo): o título é o botão, com a seta indicando aberto/fechado. */
+.hd-secao-alternar {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .15rem 0;
+    border: 0;
+    background: transparent;
+    color: var(--hd-text);
+    font-weight: 600;
+    font-size: .9375rem;
+}
+
+.hd-secao-alternar:hover { color: var(--hd-primary-dark); }
+
+.hd-secao-alternar:focus-visible {
+    outline: 2px solid var(--hd-primary);
+    outline-offset: 2px;
+    border-radius: .25rem;
+}
+
+.hd-secao-seta { transition: transform .2s ease; }
+.hd-secao-alternar:not(.collapsed) .hd-secao-seta { transform: rotate(180deg); }
+
+.hd-chamado-avisos {
+    display: grid;
+    gap: .75rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--hd-border);
+}
+
+.hd-chamado-conversa {
+    display: flex;
+    flex-direction: column;
+}
+
+/* Descrição (e novo usuário / avaliação): fica sempre visível acima das atividades. */
+.hd-chamado-topo {
+    display: flex;
+    flex-direction: column;
+    gap: .9rem;
+    padding: 1.25rem 1.25rem 1rem;
+}
+
+.hd-fluxo-titulo {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    padding: .65rem 1.25rem .5rem;
+    border-top: 1px solid var(--hd-border);
+}
+
+/* Sem topo (novo usuário/avaliação), o título do histórico encosta no cabeçalho: sem linha dupla. */
+.hd-chamado-conversa > .hd-fluxo-titulo:first-child {
+    border-top: 0;
+}
+
+/* Histórico: cresce com o conteúdo até uma altura máxima e então rola por dentro (mais recente no
+   topo). Histórico curto não deixa espaço vazio nem empurra o campo de registro para baixo. */
+.hd-chamado-fluxo {
+    flex: 0 1 auto;
+    max-height: 28rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    display: flex;
+    flex-direction: column;
+    gap: .9rem;
+    padding: .35rem 1.25rem 1.25rem;
+}
+
+.hd-chamado-fluxo:focus-visible {
+    outline: 2px solid var(--hd-primary);
+    outline-offset: -2px;
+}
+
+/* Seções abaixo do compositor (movimentação de ativo). */
+.hd-chamado-secao {
+    padding: 1rem 1.25rem 1.1rem;
+    border-top: 1px solid var(--hd-border);
+}
+
+/* O último bloco da conversa acompanha o canto arredondado do painel. */
+.hd-chamado-conversa > :last-child {
+    border-bottom-left-radius: var(--hd-chamado-raio);
+    border-bottom-right-radius: var(--hd-chamado-raio);
+}
+
+.hd-chamado-lateral {
+    display: flex;
+    flex-direction: column;
+    padding: 0 1.25rem;
+    border-bottom: 1px solid var(--hd-border);
+}
+
+/* Lateral em seções divididas por linhas. */
+.hd-lateral-secao {
+    padding: 1.1rem 0;
+}
+
+.hd-lateral-secao + .hd-lateral-secao {
+    border-top: 1px solid var(--hd-border);
+}
+
+@media (min-width: 992px) {
+    .hd-chamado-lateral {
+        border-bottom: 0;
+        border-left: 1px solid var(--hd-border);
+    }
+
+    .hd-chamado-conversa > :last-child {
+        border-bottom-right-radius: 0;
+    }
+
+    /* As seções de dados dividem a altura da coluna por igual; as ações ficam no pé, alinhadas
+       com o compositor da conversa. */
+    .hd-lateral-secao {
+        flex: 1 1 auto;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+    }
+}
+
+/* Mensagens (descrição e procedimentos): avatar com iniciais + balão. */
+.hd-msg {
+    display: flex;
+    align-items: flex-start;
+    gap: .65rem;
+}
+
+.hd-msg-avatar {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background-color: #dbeafe;
+    color: #1d4ed8;
+    font-size: .75rem;
+    font-weight: 700;
+}
+
+.hd-msg-avatar.hd-msg-avatar-equipe {
+    background-color: #e2e8f0;
+    color: #334155;
+}
+
+.hd-msg-balao {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 1px solid var(--hd-border);
+    border-radius: .6rem;
+    padding: .6rem .85rem;
+    background-color: var(--hd-surface);
+}
+
+.hd-msg-meta {
+    font-size: .8125rem;
+    color: var(--hd-text-muted);
+    margin-bottom: .2rem;
+}
+
+.hd-msg-meta strong { color: var(--hd-text); }
+
+.hd-msg-texto > p:last-child { margin-bottom: 0; }
+
+.hd-msg-rodape {
+    margin-top: .4rem;
+    padding-top: .4rem;
+    border-top: 1px dashed var(--hd-border);
+    font-size: .75rem;
+    color: var(--hd-text-muted);
+}
+
+.hd-msg-balao.hd-msg-interno { background-color: #fffbeb; border-color: #fde68a; }
+.hd-msg-balao.hd-msg-encerramento { background-color: #f0fdf4; border-color: #bbf7d0; }
+
+/* Eventos do ciclo de vida: uma linha discreta com ícone. */
+.hd-evento {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    font-size: .8125rem;
+    color: var(--hd-text-muted);
+}
+
+.hd-evento strong { color: var(--hd-text); font-weight: 600; }
+
+.hd-evento-icone {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background-color: #f1f5f9;
+    color: #64748b;
+}
+
+.hd-evento.hd-evento-alerta { color: #b91c1c; }
+.hd-evento.hd-evento-alerta .hd-evento-icone { background-color: #fee2e2; color: #b91c1c; }
+
+.hd-vazio {
+    margin: auto 0;
+    padding: 2rem 1rem;
+    text-align: center;
+    color: var(--hd-text-muted);
+    font-size: .9rem;
+}
+
+.hd-vazio > .bi {
+    display: block;
+    font-size: 1.4rem;
+    margin-bottom: .35rem;
+}
+
+/* Blocos dentro da conversa (novo usuário, avaliação, movimentações efetivadas). */
+.hd-bloco {
+    border: 1px solid var(--hd-border);
+    border-radius: .6rem;
+    padding: 1rem 1.1rem;
+}
+
+.hd-bloco.hd-bloco-sucesso { border: 2px solid #bbf7d0; }
+
+/* Compositor: abas + caixa de texto com o botão dentro, preso ao pé da conversa. */
+.hd-compositor {
+    border-top: 1px solid var(--hd-border);
+    padding: .85rem 1.25rem 1.1rem;
+    background-color: #fafbfd;
+}
+
+.hd-compositor-abas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    margin-bottom: .6rem;
+}
+
+.hd-compositor-abas button {
+    border: 0;
+    background: transparent;
+    color: var(--hd-text-muted);
+    font-size: .875rem;
+    font-weight: 500;
+    padding: .3rem .75rem;
+    border-radius: 999px;
+}
+
+.hd-compositor-abas button:hover { color: var(--hd-text); background-color: #f1f5f9; }
+.hd-compositor-abas button.active { color: var(--hd-primary-dark); background-color: #dbeafe; }
+.hd-compositor-interno .hd-compositor-abas button.active { color: #92400e; background-color: #fef3c7; }
+
+.hd-compositor-abas button:focus-visible {
+    outline: 2px solid var(--hd-primary);
+    outline-offset: 1px;
+}
+
+/* Campo do compositor: a borda é só da caixa de texto (form-control); na nota interna, tom amarelo. */
+.hd-compositor textarea.form-control {
+    resize: vertical;
+    min-height: 4.5rem;
+}
+
+.hd-compositor-interno textarea.form-control { background-color: #fffbeb; border-color: #fde68a; }
+
+/* Linha abaixo do campo: aviso de visibilidade à esquerda e o botão à direita. Em espaço estreito
+   ela quebra: o aviso fica em cima e o botão continua alinhado à direita, junto à borda do campo. */
+.hd-compositor-rodape {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+    margin-top: .75rem;
+}
+
+.hd-compositor-dica {
+    flex: 1 1 auto;
+    font-size: .875rem;
+    color: var(--hd-text-muted);
+}
+
+/* Espaçamento em em: o botão acompanha o tamanho da fonte. */
+.btn.hd-compositor-enviar {
+    margin-left: auto;
+    padding: .625em 1em;
+    line-height: 1.2;
+}
+
+.hd-compositor.hd-compositor-destaque { background-color: #eff6ff; }
+
+.hd-compositor-pedido {
+    border-left: 3px solid #93c5fd;
+    padding-left: .75rem;
+    margin-bottom: .6rem;
+    font-size: .875rem;
+    color: var(--hd-text);
+}
+
+/* Coluna lateral: caixa do SLA colorida pelo estado, rótulos pequenos e ações secundárias. */
+.hd-sla-caixa {
+    border-radius: .6rem;
+    padding: .75rem .9rem;
+    border: 1px solid;
+}
+
+.hd-sla-caixa-titulo { font-weight: 700; }
+
+/* Motivo de um SLA vencido na espera por fornecedor: separado das linhas de prazo. */
+.hd-sla-caixa-motivo {
+    display: flex;
+    gap: .4em;
+    margin-top: .5rem;
+    padding-top: .5rem;
+    border-top: 1px solid currentColor;
+    border-top-color: rgba(185, 28, 28, .2);
+    font-size: .8125rem;
+}
+.hd-sla-caixa-sub { font-size: .8125rem; margin-top: .1rem; }
+
+.hd-sla-caixa.sla-caixa-ok { background-color: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+.hd-sla-caixa.sla-caixa-atencao { background-color: #fffbeb; border-color: #fde68a; color: #92400e; }
+.hd-sla-caixa.sla-caixa-critico { background-color: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+.hd-sla-caixa.sla-caixa-pausado { background-color: #f8fafc; border-color: var(--hd-border); color: #475569; }
+
+.hd-lateral-rotulo,
+.hd-lateral-dados dt {
+    font-size: .75rem;
+    font-weight: 500;
+    color: var(--hd-text-muted);
+    margin: 0 0 .15rem;
+}
+
+.hd-lateral-rotulo { margin-bottom: .45rem; }
+
+.hd-lateral-dados {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: .9rem 1rem;
+}
+
+.hd-lateral-dados dd { margin-bottom: 0; }
+.hd-lateral-dado-largo { grid-column: 1 / -1; }
+.hd-vip-texto { color: #c2410c; font-weight: 600; }
+
+/* Ações secundárias da lateral (espera, retomar, atribuir): contorno neutro, largura do texto, e
+   quebram para a linha seguinte conforme a largura da coluna. */
+.hd-acoes-lateral {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    margin-top: 1rem;
+}
+
+.btn.hd-acao-lateral {
+    display: inline-flex;
+    align-items: center;
+    gap: .45em;
+    padding: .5em .9em;
+    font-size: .875rem;
+    line-height: 1.2;
+    background-color: var(--hd-surface);
+    border-color: var(--hd-border);
+    color: var(--hd-text);
+}
+
+.btn.hd-acao-lateral:hover,
+.btn.hd-acao-lateral:focus-visible,
+.btn.hd-acao-lateral[aria-expanded="true"] {
+    background-color: #f1f5f9;
+    border-color: #cbd5e1;
+    color: var(--hd-text);
+}
+
+.hd-acao-seta { font-size: .8em; transition: transform .2s ease; }
+.btn.hd-acao-lateral[aria-expanded="true"] .hd-acao-seta { transform: rotate(180deg); }
+
+/* Confirmações de espera: como a espera afeta o SLA (pausa ou continua contando). */
+.hd-aviso-sla {
+    display: flex;
+    gap: .6rem;
+    padding: .7rem .85rem;
+    border: 1px solid #c7d2fe;
+    border-radius: var(--hd-chamado-raio);
+    background-color: #eef2ff;
+    color: #312e81;
+    font-size: .875rem;
+}
+
+.hd-aviso-sla > .bi { font-size: 1.1rem; line-height: 1.3; }
+.hd-aviso-sla.hd-aviso-sla-corre { border-color: #fde68a; background-color: #fffbeb; color: #78350f; }
+
+/* Detalhe do chamado: selos do cabeçalho maiores que o padrão, com o status em destaque. */
+.hd-cabecalho-badges .badge { font-size: .8rem; }
+.hd-cabecalho-badges .badge.hd-badge-status {
+    font-size: .95rem;
+    padding: .45em .95em;
+    font-weight: 700;
+}
+
+/* Cumprimento do SLA num chamado fechado: verde (cumprido) ou vermelho (violado), com ícone. */
+.badge.hd-sla-selo { font-size: .85rem; }
+.badge.sla-cumprido { background-color: #15803d; color: #fff; }
+.badge.sla-violado { background-color: #dc2626; color: #fff; }
+
+/* Avaliação já feita: estrelas fixas e o comentário. */
+.hd-estrelas-fixas {
+    color: #f59e0b;
+    font-size: 1.15rem;
+    letter-spacing: .1em;
+}
+
+.hd-avaliacao-comentario {
+    border-left: 3px solid var(--hd-border);
+    padding-left: .75rem;
+    font-style: italic;
+}
+
+/* Toasts das mensagens de confirmação: abaixo da navbar e acima do conteúdo. */
+.hd-toasts-mensagens {
+    z-index: 1090;
+    margin-top: 3.5rem;
 }

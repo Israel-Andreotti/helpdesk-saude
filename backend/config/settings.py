@@ -14,6 +14,8 @@ from datetime import timedelta
 from pathlib import Path
 from decouple import Csv, config
 
+from config.seguranca import obter_secret_key
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -21,11 +23,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = config('SECRET_KEY', default='django-insecure-tqi34pummn35_i!*bk=i5#z+$)@8@qc0%f@!6as08xzu#%^$h0')
-
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config('DEBUG', default=True, cast=bool)
+
+# SECURITY WARNING: keep the secret key used in production secret!
+# Com DEBUG=False, exige uma chave forte na variável de ambiente (sem fallback); ver config/seguranca.py.
+SECRET_KEY = obter_secret_key(config('SECRET_KEY', default=''), DEBUG)
 
 # Só para testes locais: a tela de login mostra "Entrar como..." (um clique, sem senha) e a troca de
 # senha obrigatória é ignorada. Exige DEBUG=True — em produção (DEBUG=False) nunca fica ativo.
@@ -220,6 +223,9 @@ LOGOUT_REDIRECT_URL = 'usuarios:login'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Testes (backend/tests/): runner padrão, só sem o log de auditoria poluindo a saída.
+TEST_RUNNER = 'tests.runner.Runner'
+
 # Logs no console (o Railway guarda a saída do processo). Sem isto, com DEBUG=False o Django não
 # registra em lugar nenhum o traceback de um erro 500.
 LOGGING = {
@@ -237,5 +243,7 @@ LOGGING = {
         'django.request': {'handlers': ['console'], 'level': 'ERROR', 'propagate': False},
         'django': {'handlers': ['console'], 'level': config('LOG_LEVEL', default='WARNING'), 'propagate': False},
         'axes': {'handlers': ['console'], 'level': 'WARNING', 'propagate': False},
+        # Auditoria das contas (criação, perfil, reset/troca de senha, tentativas negadas) — nunca contém senhas.
+        'usuarios.auditoria': {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
     },
 }

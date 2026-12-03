@@ -12,10 +12,14 @@ nem frontend separado.
 ## Funcionalidades
 
 **Chamados**
-- Abertura pelo catálogo de serviços (categoria → subcategoria). Cada subcategoria define a
+- Abertura pelo catálogo de serviços (categoria → subcategoria) num seletor único: busca pelo nome
+  (sem diferenciar acentos) ou clique numa categoria, que expande a lista dos serviços dela ("Todas"
+  mostra o catálogo inteiro); escolher o serviço preenche categoria e subcategoria e leva direto aos detalhes. Cada subcategoria define a
   **prioridade** e o **tipo** ITIL do chamado: *incidente* (algo parou de funcionar) ou
-  *requisição* (pedido de algo previsto). O usuário nunca escolhe a prioridade; setores marcados
-  como **críticos** (UTI, Emergência...) sobem um nível.
+  *requisição* (pedido de algo previsto). O usuário nunca escolhe a prioridade diretamente; setores
+  marcados como **críticos** (UTI, Emergência...) sobem um nível.
+- Nos **incidentes**, o solicitante informa o **impacto** (só eu / meu setor / vários setores);
+  impacto em vários setores sobe a prioridade um nível (somando com o setor crítico, até crítica).
 - Código legível por tipo: `INC000001`, `REQ000001`.
 - **SLA** por prioridade (horas editáveis pelo administrador), desconto para solicitantes VIP,
   barra de consumo e alerta de estouro. O SLA **pausa** enquanto o chamado aguarda o solicitante.
@@ -28,8 +32,14 @@ nem frontend separado.
   também é só de gestores (com nome completo e matrícula); a **alteração de usuário** qualquer um pede.
 - Cada técnico escolhe as **colunas da fila** (mostrar/ocultar e arrastar para reordenar); a escolha
   fica salva no usuário.
-- Fluxo: aberto → em andamento → (aguardando solicitante) → fechado. Depois de fechado, o
-  solicitante pode **reabrir** em até 1 dia e **avaliar** o atendimento (1 a 5 estrelas).
+- Fluxo: aberto → em andamento → (aguardando solicitante ou aguardando fornecedor) → fechado. Esperar
+  o solicitante pausa o SLA; esperar um fornecedor (com motivo e protocolo externo) não pausa. Só fecha chamado com técnico
+  responsável. Depois de fechado, o solicitante pode **reabrir** em até 1 dia (a tela mostra quanto
+  tempo falta) e **avaliar** o atendimento (1 a 5 estrelas, com comentário opcional).
+- Detalhe do chamado num painel só: à esquerda a descrição, as atividades (procedimentos, eventos e o
+  vencimento do SLA) numa caixa com rolagem própria e as mais recentes no topo, o campo de registro e
+  a movimentação de ativo; à direita o SLA em destaque ("Dentro do SLA" / "SLA violado" ao fechar),
+  o solicitante, datas, tempo de resolução e ações.
 - Linha do tempo com procedimentos públicos, notas internas (só a equipe vê) e o **log de eventos**
   de todo o ciclo de vida (quem fez o quê e quando).
 - Notificações dentro do sistema: aviso ao solicitante quando precisam dele e avisos ao técnico
@@ -58,6 +68,10 @@ nem frontend separado.
 - Perfis: solicitante, técnico e administrador (detalhes abaixo).
 - Senha temporária gerada pelo sistema e troca obrigatória no primeiro acesso.
 - Bloqueio de login por 15 minutos após 5 senhas erradas seguidas.
+- Menor privilégio na gestão de contas: técnicos só cadastram e alteram solicitantes; perfis de
+  técnico e administrador só são concedidos (e essas contas só são alteradas) por um administrador.
+- Log de auditoria das contas (criação, mudança de perfil, reset/troca de senha, link de ativação,
+  ativação/desativação e tentativas negadas) no console, sem nunca registrar senhas.
 - Sessão encerrada após 30 minutos sem uso e ao fechar o navegador.
 - Em produção: HTTPS com HSTS, cookies seguros e logs de erro.
 
@@ -66,8 +80,8 @@ nem frontend separado.
 | Perfil | O que pode fazer |
 |---|---|
 | **Solicitante** | Abre chamados e acompanha apenas os próprios; responde, reabre e avalia |
-| **Técnico** | Atende a fila, gerencia ativos e usuários, vê a visão operacional dos indicadores |
-| **Administrador** | Tudo do técnico + catálogo de serviços, SLA, setores, exclusão de ativos e visão executiva |
+| **Técnico** | Atende a fila, gerencia ativos, cadastra e gerencia solicitantes, vê a visão operacional dos indicadores |
+| **Administrador** | Tudo do técnico + contas de técnicos e administradores, catálogo de serviços, SLA, setores, exclusão de ativos e visão executiva |
 
 Existe ainda o **superadministrador** (concedido apenas pelo admin do Django), que não aparece na
 lista de usuários e não pode ser alterado pela aplicação.
@@ -120,7 +134,7 @@ chamados e usuários de demonstração.
 
 | Variável | Para que serve | Padrão |
 |---|---|---|
-| `SECRET_KEY` | Chave secreta do Django | valor de desenvolvimento |
+| `SECRET_KEY` | Chave secreta do Django. Com `DEBUG=False` é obrigatória e forte (50+ caracteres), senão o Django não sobe | valor de desenvolvimento (só com `DEBUG=True`) |
 | `DEBUG` | Modo de desenvolvimento | `True` |
 | `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` | Domínios aceitos | `localhost,127.0.0.1` / vazio |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | PostgreSQL local | `tcc_chamados`, `postgres`, `postgres`, `localhost`, `5432` |
@@ -139,7 +153,7 @@ python manage.py test tests.chamados.test_sla      # um módulo
 coverage run manage.py test && coverage report     # com cobertura
 ```
 
-São cerca de 180 testes em `backend/tests/`, separados por área (SLA, códigos, fluxo de
+São cerca de 290 testes em `backend/tests/`, separados por área (SLA, códigos, fluxo de
 atendimento, fechamento, atribuição concorrente, permissões, fila, catálogo, ativos, usuários,
 indicadores e segurança), com cobertura de 99%. As fórmulas dos indicadores são conferidas contra
 um cenário com resultados calculados à mão.
@@ -166,12 +180,14 @@ repositório. Todo push na `master` gera um deploy automático.
 | `ALLOWED_HOSTS` | `.up.railway.app,healthcheck.railway.app` (o segundo é exigido pelo healthcheck) |
 | `CSRF_TRUSTED_ORIGINS` | `https://*.up.railway.app` |
 | `PORT` | `8080` |
-| `SECRET_KEY` | valor aleatório: `python -c "import secrets; print(secrets.token_urlsafe(50))"` |
-| `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | administrador inicial |
+| `SECRET_KEY` | valor aleatório (obrigatório; chave ausente ou fraca impede a subida): `python -c "import secrets; print(secrets.token_urlsafe(50))"` |
+| `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | administrador inicial (usado só para criá-lo) |
 
-A cada inicialização, `backend/start.sh` roda `collectstatic`, aplica as migrations,
-cria ou atualiza o administrador inicial (sincronizando a senha com `DJANGO_SUPERUSER_PASSWORD`) e
-sobe o gunicorn. Os logs de erro aparecem na aba **Deploy Logs** do serviço.
+A cada inicialização, `backend/start.sh` roda `collectstatic`, aplica as migrations, cria o
+administrador inicial **apenas se ele ainda não existir** (`python manage.py garantir_admin_inicial`;
+uma conta existente nunca é alterada, então a senha trocada depois pelo sistema é preservada) e sobe
+o gunicorn. Para recuperar o acesso a essa conta, use `python manage.py changepassword <usuário>` num
+shell do serviço. Os logs de erro e de auditoria das contas aparecem na aba **Deploy Logs** do serviço.
 
 ### Simulação para demonstração
 

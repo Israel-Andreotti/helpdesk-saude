@@ -4,7 +4,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from chamados.models import Categoria, SLAPrioridade, Subcategoria
-from tests.fabricas import cliente, criar_admin, criar_chamado, criar_subcategoria, criar_tecnico, mensagens
+from tests.fabricas import (
+    cliente, criar_admin, criar_chamado, criar_solicitante, criar_subcategoria, criar_tecnico, mensagens,
+)
 
 
 class CatalogoTests(TestCase):
@@ -133,3 +135,45 @@ class RenomearSubcategoriaTests(TestCase):
 
     def test_tecnico_nao_renomeia(self):
         self.assertEqual(cliente(criar_tecnico()).post(self.url, {'nome': 'X'}).status_code, 403)
+
+
+class SeletorDeServicoTests(TestCase):
+    """Seletor de serviço da abertura de chamado (busca + categorias + lista, em JS): ele lê as opções
+    do select de subcategoria, então cada opção precisa trazer categoria, nome e tipo. Os selects
+    continuam no formulário (são eles que vão no POST) e aparecem se o JS não rodar."""
+
+    def test_abertura_de_chamado_tem_o_seletor_e_os_dados_das_opcoes(self):
+        subcategoria = criar_subcategoria(tipo='requisicao', nome='Troca de toner da impressora')
+        resposta = cliente(criar_solicitante()).get(reverse('chamados:create'))
+
+        self.assertContains(resposta, 'id="seletorServico"')
+        self.assertContains(resposta, 'id="buscaCatalogo"')
+        self.assertContains(resposta, 'Qual serviço você precisa?')
+        self.assertContains(
+            resposta,
+            f'<option value="{subcategoria.pk}" data-categoria="{subcategoria.categoria_id}" '
+            f'data-nome="Troca de toner da impressora" data-tipo="Requisição"',
+        )
+        self.assertContains(resposta, 'mb-3 js-campo-catalogo', count=2)  # categoria e subcategoria, ocultadas pelo JS
+        self.assertNotContains(resposta, '{#')  # comentário de template vazando para a página
+
+    def test_abertura_tem_os_cartoes_de_impacto(self):
+        resposta = cliente(criar_solicitante()).get(reverse('chamados:create'))
+
+        self.assertContains(resposta, 'id="blocoImpacto"')
+        for valor, rotulo in (('individual', 'Só eu'), ('setor', 'Meu setor'), ('varios_setores', 'Vários setores')):
+            self.assertContains(resposta, f'value="{valor}"')
+            self.assertContains(resposta, rotulo)
+
+    def test_campo_de_busca_nao_e_enviado_com_o_chamado(self):
+        resposta = cliente(criar_solicitante()).get(reverse('chamados:create'))
+
+        self.assertNotContains(resposta, 'name="buscaCatalogo"')
+
+    def test_erro_de_servico_aparece_no_seletor(self):
+        resposta = cliente(criar_solicitante()).post(reverse('chamados:create'), {'descricao': 'Sem serviço.'})
+
+        self.assertEqual(resposta.status_code, 200)
+        conteudo = resposta.content.decode()
+        seletor = conteudo[conteudo.index('id="seletorServico"'):conteudo.index('js-campo-catalogo')]
+        self.assertIn('Este campo é obrigatório.', seletor)

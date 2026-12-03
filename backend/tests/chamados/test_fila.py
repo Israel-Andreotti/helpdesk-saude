@@ -194,7 +194,7 @@ class ColunasDaFilaTests(TestCase):
         """Chaves das colunas visíveis no cabeçalho da fila, na ordem em que aparecem."""
         return [(col['chave'], col['visivel']) for col in (c or self.c).get(reverse('chamados:list')).context['colunas']]
 
-    def test_padrao_tem_as_nove_colunas_na_ordem_original(self):
+    def test_padrao_tem_todas_as_colunas_na_ordem_original(self):
         self.assertEqual([chave for chave, _ in self.colunas_na_tela()], list(COLUNAS_FILA))
         self.assertTrue(all(visivel for _, visivel in self.colunas_na_tela()))
 
@@ -230,7 +230,8 @@ class ColunasDaFilaTests(TestCase):
         c = cliente(solicitante)
 
         self.assertEqual(c.post(self.URL, {'ocultas': ['titulo']}).status_code, 403)
-        self.assertEqual(self.colunas_na_tela(c), [(chave, True) for chave in COLUNAS_FILA])
+        # Padrão, menos o impacto (informação para a equipe).
+        self.assertEqual(self.colunas_na_tela(c), [(chave, True) for chave in COLUNAS_FILA if chave != 'impacto'])
         self.assertNotIn('menuColunas', c.get(reverse('chamados:list')).content.decode())
 
     def test_coluna_oculta_renderizada_escondida(self):
@@ -239,6 +240,66 @@ class ColunasDaFilaTests(TestCase):
 
         html = self.c.get(reverse('chamados:list')).content.decode()
         self.assertIn('data-col="setor" class="d-none"', html)
+
+
+class ImpactoNaFilaTests(TestCase):
+    """O impacto do incidente aparece para a equipe: coluna na fila (logo após a prioridade), filtro
+    e painel no detalhe. O solicitante não tem a coluna nem o painel (vê só o selo)."""
+
+    def setUp(self):
+        Chamado.objects.all().delete()
+        self.tecnico = criar_tecnico()
+        incidente = criar_subcategoria(prioridade='baixa', tipo='incidente')
+        self.varios = criar_chamado(subcategoria=incidente, impacto='varios_setores')
+        self.so_eu = criar_chamado(subcategoria=incidente, impacto='individual')
+        self.requisicao = criar_chamado(subcategoria=criar_subcategoria(tipo='requisicao'))
+
+    def test_coluna_impacto_logo_apos_a_prioridade(self):
+        chaves = list(COLUNAS_FILA)
+        self.assertEqual(chaves.index('impacto'), chaves.index('prioridade') + 1)
+
+        resposta = cliente(self.tecnico).get(URL)
+        self.assertContains(resposta, 'impacto-varios_setores')
+        self.assertContains(resposta, 'Vários setores')
+        self.assertContains(resposta, 'impacto-individual')
+
+    def test_solicitante_nao_tem_a_coluna_nem_o_filtro(self):
+        resposta = cliente(self.so_eu.solicitante).get(URL)
+
+        self.assertNotIn('impacto', [c['chave'] for c in resposta.context['colunas']])
+        self.assertNotContains(resposta, 'name="impacto"')
+
+    def test_filtro_por_impacto(self):
+        resposta = cliente(self.tecnico).get(URL, {'impacto': 'varios_setores'})
+
+        self.assertEqual(list(resposta.context['chamados']), [self.varios])
+        self.assertEqual(len(cliente(self.tecnico).get(URL, {'impacto': 'xyz'}).context['chamados']), 3)  # inválido: ignora
+
+    def test_ordem_salva_antes_da_coluna_existir_recebe_impacto_apos_a_prioridade(self):
+        self.tecnico.colunas_fila = {
+            'ordem': ['titulo', 'prioridade', 'status', 'setor', 'solicitante', 'tecnico', 'criado_em', 'prazo_sla'],
+            'ocultas': ['setor'],
+        }
+        self.tecnico.save(update_fields=['colunas_fila'])
+
+        chaves = [c['chave'] for c in cliente(self.tecnico).get(URL).context['colunas']]
+        self.assertEqual(chaves[:5], ['codigo', 'titulo', 'prioridade', 'impacto', 'status'])
+
+    def test_detalhe_mostra_painel_de_impacto_para_a_equipe(self):
+        url = reverse('chamados:detail', args=[self.varios.pk])
+
+        equipe = cliente(self.tecnico).get(url)
+        self.assertContains(equipe, 'hd-impacto-painel impacto-varios_setores')
+        self.assertContains(equipe, 'Este impacto eleva a prioridade em um nível na abertura')
+
+        solicitante = cliente(self.varios.solicitante).get(url)
+        self.assertNotContains(solicitante, 'hd-impacto-painel')
+        self.assertContains(solicitante, 'Impacto: Vários setores')  # o selo continua
+
+    def test_sem_impacto_nao_mostra_painel(self):
+        resposta = cliente(self.tecnico).get(reverse('chamados:detail', args=[self.requisicao.pk]))
+
+        self.assertNotContains(resposta, 'hd-impacto-painel')
 
 
 class AbasMeusChamadosTests(TestCase):

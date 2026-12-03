@@ -93,6 +93,25 @@ class Usuario(AbstractUser):
     def is_solicitante(self):
         return self.perfil == self.Perfil.SOLICITANTE
 
+    def perfis_atribuiveis(self):
+        """Perfis que este usuário pode dar a uma conta (ao cadastrar ou editar). Só o administrador
+        concede perfis privilegiados (técnico/administrador); o técnico só lida com solicitantes."""
+        if self.is_administrador():
+            return list(self.Perfil.values)
+        if self.perfil == self.Perfil.ATENDENTE:
+            return [self.Perfil.SOLICITANTE]
+        return []
+
+    def pode_gerenciar(self, alvo):
+        """Se este usuário pode editar, resetar a senha ou ativar/desativar a conta `alvo`.
+        Superadministrador: ninguém (pelo sistema). Administrador: qualquer outra conta. Técnico: só
+        contas de solicitante. Solicitante: nenhuma."""
+        if alvo.super_admin:
+            return False
+        if self.is_administrador():
+            return True
+        return self.perfil == self.Perfil.ATENDENTE and alvo.perfil == self.Perfil.SOLICITANTE
+
     @staticmethod
     def _gerar_matricula():
         ultima = (

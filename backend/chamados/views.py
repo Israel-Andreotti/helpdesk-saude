@@ -27,7 +27,7 @@ from .forms import (
     SubcategoriaForm,
 )
 from .models import (
-    PREFIXO_CODIGO, Categoria, Chamado, EventoChamado, Prioridade, ProcedimentoEntry, SLAPrioridade,
+    PREFIXO_CODIGO, Categoria, Chamado, EventoChamado, Impacto, Prioridade, ProcedimentoEntry, SLAPrioridade,
     SolicitacaoUsuario, Subcategoria, TipoChamado, formatar_codigo,
 )
 
@@ -74,6 +74,7 @@ ORDENACOES_CHAMADO = {
 COLUNAS_FILA = {
     'codigo': 'Chamado',
     'prioridade': 'Prioridade',
+    'impacto': 'Impacto',
     'status': 'Status',
     'titulo': 'Título',
     'setor': 'Setor',
@@ -89,7 +90,14 @@ def preferencia_colunas_fila(ordem=(), ocultas=()):
     """Normaliza uma escolha de colunas: ignora chaves desconhecidas e repetidas, completa as que
     faltarem na posição padrão e mantém a coluna fixa visível e em primeiro lugar."""
     ordem = [c for c in dict.fromkeys(ordem) if c in COLUNAS_FILA and c != COLUNA_FILA_FIXA]
-    ordem += [c for c in COLUNAS_FILA if c not in ordem and c != COLUNA_FILA_FIXA]
+    padrao = [c for c in COLUNAS_FILA if c != COLUNA_FILA_FIXA]
+    for i, coluna in enumerate(padrao):
+        if coluna in ordem:
+            continue
+        # Coluna que falta: entra logo após a que a antecede no padrão, se esta estiver na ordem (ex.:
+        # coluna criada depois que o usuário salvou a ordem); senão, no fim.
+        anterior = padrao[i - 1] if i else None
+        ordem.insert(ordem.index(anterior) + 1 if anterior in ordem else len(ordem), coluna)
     ocultas = [c for c in dict.fromkeys(ocultas) if c in COLUNAS_FILA and c != COLUNA_FILA_FIXA]
     return {'ordem': ordem, 'ocultas': ocultas}
 
@@ -215,6 +223,9 @@ class ChamadoListView(LoginRequiredMixin, ListView):
             qs = qs.filter(tipo=tipo)
 
         if not usuario.is_solicitante():
+            impacto = self.request.GET.get('impacto', '').strip()
+            if impacto in Impacto.values:
+                qs = qs.filter(impacto=impacto)
             atendente_id = self.request.GET.get('atendente', '').strip()
             if atendente_id:
                 qs = qs.filter(atendente_id=atendente_id)
@@ -229,6 +240,8 @@ class ChamadoListView(LoginRequiredMixin, ListView):
         context['categoria_selecionada'] = self.request.GET.get('categoria', '')
         context['tipo_selecionado'] = self.request.GET.get('tipo', '')
         context['tipo_choices'] = TipoChamado.choices
+        context['impacto_selecionado'] = self.request.GET.get('impacto', '')
+        context['impacto_choices'] = Impacto.choices
         # A fila da equipe não mostra fechados (eles ficam no histórico), então o filtro também não
         # oferece essa opção; o solicitante vê os próprios fechados em "Meus chamados".
         # Fechados ficam no histórico (equipe) ou na aba "Fechados" (solicitante): o filtro de status
@@ -262,6 +275,8 @@ class ChamadoListView(LoginRequiredMixin, ListView):
             context['prazo_reabertura'] = Chamado.prazo_reabertura_display()
         # O solicitante sempre vê as colunas padrão; só a equipe personaliza.
         context['colunas'] = colunas_fila(None if usuario.is_solicitante() else usuario)
+        if usuario.is_solicitante():  # o impacto é informação para a equipe; o solicitante já sabe o que informou
+            context['colunas'] = [c for c in context['colunas'] if c['chave'] != 'impacto']
         context['colunas_padrao'] = list(COLUNAS_FILA.items())
         if not usuario.is_solicitante():
             context['atendente_selecionado'] = self.request.GET.get('atendente', '')
@@ -300,7 +315,7 @@ class ChamadoNovoLinkAtivacaoView(AtendenteRequiredMixin, ChamadoEditavelMixin, 
         elif solicitacao.ativado_em:
             messages.info(request, 'Esta conta já foi ativada.')
         else:
-            solicitacao.link_ativacao = gerar_link_ativacao(solicitacao.usuario)
+            solicitacao.link_ativacao = gerar_link_ativacao(solicitacao.usuario, por=request.user)
             solicitacao.link_gerado_em = timezone.now()
             solicitacao.save(update_fields=['link_ativacao', 'link_gerado_em'])
             chamado.registrar_evento(
@@ -386,6 +401,16 @@ class ChamadoDetailView(LoginRequiredMixin, DetailView):
         if solicitacao and solicitacao.link_ativacao and not solicitacao.link_expirado:
             context['link_ativacao'] = self.request.build_absolute_uri(solicitacao.link_ativacao)
         context['dias_reabertura'] = Chamado.prazo_reabertura_display()
+        if self.object.encerrado and not self.object.atendente_id:
+            # Só chamados antigos (hoje não se encerra sem técnico): mostra quem fechou no lugar do
+            # "Não atribuído" — o sistema (fechamento automático) ou quem encerrou.
+            evento = self.object.eventos.filter(
+                tipo__in=[EventoChamado.Tipo.FECHADO, EventoChamado.Tipo.RESOLVIDO]
+            ).select_related('autor').order_by('-criado_em').first()
+            context['fechado_sem_tecnico'] = {
+                'automatico': evento is not None and evento.autor is None,
+                'por': evento.autor_display if evento and evento.autor else '',
+            }
         if context['pode_gerenciar']:
             context['procedimento_form'] = ProcedimentoEntryForm(initial={'tipo': 'publico'})
             context['procedimentos'] = self.object.procedimentos.select_related('autor')
@@ -417,13 +442,23 @@ class ChamadoDetailView(LoginRequiredMixin, DetailView):
                 ).select_related('autor').last()
 
         # Linha do tempo: procedimentos (conteúdo) + eventos do ciclo de vida, em ordem cronológica.
-        eventos = self.object.eventos.select_related('autor')
+        # A abertura vira o cabeçalho da descrição (primeira mensagem), não um item separado.
+        eventos = list(self.object.eventos.select_related('autor'))
         if not context['pode_gerenciar']:
-            eventos = eventos.filter(publico=True)
-        context['linha_do_tempo'] = sorted(
-            [('procedimento', p) for p in context['procedimentos']] + [('evento', e) for e in eventos],
-            key=lambda item: item[1].criado_em,
-        )
+            eventos = [e for e in eventos if e.publico]
+        aberturas = [e for e in eventos if e.tipo == EventoChamado.Tipo.ABERTURA]
+        context['evento_abertura'] = aberturas[0] if aberturas else None
+        itens = [('procedimento', p) for p in context['procedimentos']]
+        itens += [('evento', e) for e in eventos if e.tipo != EventoChamado.Tipo.ABERTURA]
+        # Momento em que o prazo de SLA venceu, como marco na linha do tempo.
+        vencido_em = self.object.momento_sla_vencido
+        if vencido_em:
+            # Se venceu esperando um fornecedor, o item diz qual (o SLA não pausa nessa espera).
+            na_espera = self.object.sla_vencido_aguardando_fornecedor
+            itens.append(('sla_vencido', {'criado_em': vencido_em, 'fornecedor': na_espera[0] if na_espera else ''}))
+        context['linha_do_tempo'] = sorted(itens, key=lambda item: (
+            item[1]['criado_em'] if isinstance(item[1], dict) else item[1].criado_em
+        ))
         return context
 
 
@@ -442,11 +477,7 @@ class ChamadoCreateView(LoginRequiredMixin, CreateView):
         form.instance.titulo = form.instance.subcategoria.nome
         response = super().form_valid(form)
         chamado = self.object
-        descricao = f'Abriu o chamado ({chamado.get_tipo_display().lower()}) — prioridade {chamado.get_prioridade_display()}'
-        if chamado.subcategoria and chamado.prioridade != chamado.subcategoria.prioridade:
-            descricao += ' (elevada por setor crítico)'
-        descricao += f', prazo de SLA {timezone.localtime(chamado.prazo_sla):%d/%m/%Y %H:%M}.'
-        chamado.registrar_evento(EventoChamado.Tipo.ABERTURA, self.request.user, descricao)
+        chamado.registrar_evento(EventoChamado.Tipo.ABERTURA, self.request.user, chamado.descricao_abertura())
         if form.pede_usuario:
             dados = form.cleaned_data
             SolicitacaoUsuario.objects.create(
@@ -516,6 +547,10 @@ class ChamadoFecharView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
     @transaction.atomic
     def post(self, request, pk):
         chamado = get_object_or_404(Chamado, pk=pk)
+        # Todo chamado fechado tem um responsável: sem técnico atribuído, não encerra.
+        if not chamado.atendente_id:
+            messages.error(request, 'Atribua o chamado a um técnico antes de encerrá-lo.')
+            return redirect('chamados:detail', pk=pk)
         notas = (request.POST.get('notas') or '').strip()
         if not notas:
             messages.error(request, 'Escreva as anotações de encerramento (o que foi feito) para encerrar o chamado.')
@@ -558,17 +593,25 @@ class ChamadoReatribuirView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
             pk=tecnico_id, perfil__in=[Usuario.Perfil.ATENDENTE, Usuario.Perfil.ADMINISTRADOR], is_active=True
         ).first()
         if not tecnico:
-            messages.error(request, 'Selecione um técnico válido para reatribuir o chamado.')
+            messages.error(request, 'Selecione um técnico válido para atribuir o chamado.')
             return redirect('chamados:detail', pk=pk)
+        nome = tecnico.get_full_name() or tecnico.username
         anterior = chamado.atendente
+        if anterior and anterior.pk == tecnico.pk:
+            messages.info(request, f'{nome} já é o responsável por este chamado.')
+            return redirect('chamados:detail', pk=pk)
         chamado.atribuir(tecnico)
         chamado.save()
-        de = f'de {anterior.get_full_name() or anterior.username} ' if anterior else ''
-        chamado.registrar_evento(
-            EventoChamado.Tipo.REATRIBUICAO, request.user,
-            f'Reatribuiu o chamado {de}para {tecnico.get_full_name() or tecnico.username}.',
-        )
-        messages.success(request, f'Chamado reatribuído para {tecnico}.')
+        # Sem responsável antes é uma atribuição; trocar o responsável é uma reatribuição.
+        if anterior:
+            chamado.registrar_evento(
+                EventoChamado.Tipo.REATRIBUICAO, request.user,
+                f'Reatribuiu o chamado de {anterior.get_full_name() or anterior.username} para {nome}.',
+            )
+            messages.success(request, f'Chamado reatribuído para {nome}.')
+        else:
+            chamado.registrar_evento(EventoChamado.Tipo.ATRIBUICAO, request.user, f'Atribuiu o chamado a {nome}.')
+            messages.success(request, f'Chamado atribuído a {nome}.')
         return redirect('chamados:detail', pk=pk)
 
 
@@ -587,13 +630,14 @@ class ChamadoAvaliarView(LoginRequiredMixin, View):
         if nota not in {'1', '2', '3', '4', '5'}:
             messages.error(request, 'Escolha de 1 a 5 estrelas para avaliar.')
             return redirect(f"{reverse('chamados:detail', kwargs={'pk': pk})}?avaliar=1")
+        comentario = request.POST.get('comentario', '').strip()[:500]
         chamado.avaliacao = int(nota)
-        chamado.save(update_fields=['avaliacao', 'atualizado_em'])
+        chamado.avaliacao_comentario = comentario
+        chamado.save(update_fields=['avaliacao', 'avaliacao_comentario', 'atualizado_em'])
         classificacao = Chamado.CLASSIFICACAO_AVALIACAO[int(nota)][0]
         chamado.registrar_evento(
             EventoChamado.Tipo.AVALIADO, request.user, f'Avaliou o atendimento: {nota} de 5 estrelas ({classificacao}).'
         )
-        comentario = request.POST.get('comentario', '').strip()
         if comentario:
             ProcedimentoEntry.objects.create(
                 chamado=chamado, autor=request.user, tipo=ProcedimentoEntry.Tipo.RESPOSTA,
@@ -643,8 +687,9 @@ class ChamadoAguardarSolicitanteView(AtendenteRequiredMixin, ChamadoEditavelMixi
     @transaction.atomic
     def post(self, request, pk):
         chamado = get_object_or_404(Chamado, pk=pk)
-        if chamado.status == Chamado.Status.AGUARDANDO_SOLICITANTE:
-            messages.info(request, 'Este chamado já está aguardando o solicitante.')
+        if chamado.em_espera:
+            messages.info(request, f'Este chamado já está em espera ({chamado.get_status_display().lower()}). '
+                                   'Retome o atendimento antes de mudar a espera.')
             return redirect('chamados:detail', pk=pk)
         texto = request.POST.get('texto', '').strip()
         if not texto:
@@ -668,19 +713,65 @@ class ChamadoAguardarSolicitanteView(AtendenteRequiredMixin, ChamadoEditavelMixi
         return redirect('chamados:detail', pk=pk)
 
 
+class ChamadoAguardarFornecedorView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
+    """Coloca o chamado em "aguardando fornecedor" (operadora, fabricante, prestador). Fornecedor e
+    motivo são obrigatórios, o protocolo externo é opcional. O SLA continua contando: o fornecedor
+    faz parte da entrega da TI. O evento (público) diz só o fornecedor; motivo e protocolo vão numa
+    nota interna."""
+
+    @transaction.atomic
+    def post(self, request, pk):
+        chamado = get_object_or_404(Chamado, pk=pk)
+        if chamado.em_espera:
+            messages.info(request, f'Este chamado já está em espera ({chamado.get_status_display().lower()}). '
+                                   'Retome o atendimento antes de mudar a espera.')
+            return redirect('chamados:detail', pk=pk)
+        fornecedor = request.POST.get('fornecedor', '').strip()[:100]
+        motivo = request.POST.get('motivo', '').strip()
+        protocolo = request.POST.get('protocolo', '').strip()[:60]
+        if not fornecedor or not motivo:
+            messages.error(request, 'Informe o fornecedor e o motivo da espera.')
+            return redirect('chamados:detail', pk=pk)
+
+        if not chamado.atendente_id:
+            chamado.atribuir(request.user)
+        chamado.aguardar_fornecedor(fornecedor, protocolo)
+        chamado.save()
+        nota = f'Aguardando o fornecedor {fornecedor}'
+        if protocolo:
+            nota += f' (protocolo {protocolo})'
+        ProcedimentoEntry.objects.create(
+            chamado=chamado, autor=request.user, tipo=ProcedimentoEntry.Tipo.INTERNO,
+            texto=f'{nota}. Motivo: {motivo}',
+        )
+        chamado.registrar_evento(
+            EventoChamado.Tipo.AGUARDANDO_FORNECEDOR, request.user,
+            f'Colocou o chamado aguardando o fornecedor {fornecedor} (o SLA continua contando).',
+        )
+        messages.success(request, f'Chamado aguardando o fornecedor {fornecedor}. O SLA continua contando.')
+        return redirect('chamados:detail', pk=pk)
+
+
 class ChamadoRetomarView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
-    """Técnico retoma o atendimento sem esperar a resposta do solicitante; o SLA volta a contar."""
+    """Técnico encerra a espera (pelo solicitante ou por um fornecedor) e volta para "em andamento".
+    Se a espera era do solicitante, o SLA volta a contar com o prazo estendido pela pausa."""
 
     def post(self, request, pk):
         chamado = get_object_or_404(Chamado, pk=pk)
-        if chamado.status != Chamado.Status.AGUARDANDO_SOLICITANTE:
-            messages.info(request, 'Este chamado não está aguardando o solicitante.')
+        if not chamado.em_espera:
+            messages.info(request, 'Este chamado não está em espera.')
             return redirect('chamados:detail', pk=pk)
-        chamado.status = Chamado.Status.EM_ANDAMENTO
-        chamado.retomar_sla()
+        era_solicitante = chamado.status == Chamado.Status.AGUARDANDO_SOLICITANTE
+        fornecedor = chamado.fornecedor_espera
+        chamado.retomar_atendimento()
         chamado.save()
-        chamado.registrar_evento(EventoChamado.Tipo.RETOMADO, request.user, 'Retomou o atendimento (SLA retomado).')
-        messages.success(request, 'Atendimento retomado. O SLA voltou a contar.')
+        if era_solicitante:
+            descricao, aviso = 'Retomou o atendimento (SLA retomado).', 'Atendimento retomado. O SLA voltou a contar.'
+        else:
+            de = f' do fornecedor {fornecedor}' if fornecedor else ' do fornecedor'
+            descricao, aviso = f'Retomou o atendimento após a espera{de}.', 'Atendimento retomado.'
+        chamado.registrar_evento(EventoChamado.Tipo.RETOMADO, request.user, descricao)
+        messages.success(request, aviso)
         return redirect('chamados:detail', pk=pk)
 
 
