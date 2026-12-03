@@ -27,6 +27,7 @@ urlpatterns = [
     path('<int:pk>/fechar/', views.ChamadoFecharView.as_view(), name='fechar'),
     path('<int:pk>/reatribuir/', views.ChamadoReatribuirView.as_view(), name='reatribuir'),
     path('<int:pk>/aguardar-solicitante/', views.ChamadoAguardarSolicitanteView.as_view(), name='aguardar_solicitante'),
+    path('<int:pk>/aguardar-fornecedor/', views.ChamadoAguardarFornecedorView.as_view(), name='aguardar_fornecedor'),
     path('<int:pk>/retomar/', views.ChamadoRetomarView.as_view(), name='retomar'),
     path('<int:pk>/responder/', views.ChamadoResponderView.as_view(), name='responder'),
     path('<int:pk>/reabrir/', views.ChamadoReabrirView.as_view(), name='reabrir'),

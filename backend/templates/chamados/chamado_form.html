@@ -2,14 +2,49 @@
 {% block title %}Abrir chamado{% endblock %}
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-6">
+    <div class="col-lg-7 col-md-9">
         <h1 class="h3 mb-1"><i class="bi bi-plus-circle"></i> Abrir chamado</h1>
         <p class="text-muted-hd mb-3">Abrindo chamado como <strong>{{ user.get_full_name|default:user.username }}</strong></p>
         <div class="hd-card">
             <form method="post">
                 {% csrf_token %}
-                {% for field in form %}{% if field.name|slice:":5" != "novo_" and field.name|slice:":8" != "excluir_" %}
-                <div class="mb-3">
+                <h2 class="hd-passo"><span class="hd-passo-num">1</span> Qual serviço você precisa?</h2>
+
+                {% comment %}
+                Seletor de serviço (JS): busca + categorias + lista. Escolher um serviço preenche os selects de
+                categoria/subcategoria abaixo, que ficam ocultos; sem JS, os selects aparecem e o seletor não.
+                {% endcomment %}
+                <div id="seletorServico" class="hd-seletor mb-4 d-none">
+                    <div id="seletorEscolha">
+                        <div class="hd-seletor-busca">
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <input type="search" id="buscaCatalogo" class="form-control form-control-lg" autocomplete="off"
+                                   placeholder="Ex.: impressora, senha, VPN"
+                                   aria-label="Buscar serviço no catálogo" aria-controls="listaServicos">
+                        </div>
+                        <div class="hd-chips-rotulo" id="rotuloCategorias">Ou escolha uma categoria:</div>
+                        <div id="chipsCategorias" class="hd-chips" role="group" aria-labelledby="rotuloCategorias"></div>
+                        <div id="painelServicos" class="hd-servicos-painel">
+                            <div class="hd-servicos-painel-interno">
+                                <div id="listaServicos" class="hd-servicos" aria-live="polite"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="seletorEscolhido" class="hd-servico-escolhido d-none">
+                        <i class="bi bi-check-circle-fill hd-servico-escolhido-icone" aria-hidden="true"></i>
+                        <div class="flex-grow-1 min-w-0">
+                            <div class="hd-servico-escolhido-nome" id="escolhidoNome"></div>
+                            <div class="hd-servico-escolhido-detalhe"><span id="escolhidoCategoria"></span> <span id="escolhidoTipo"></span></div>
+                        </div>
+                        <button type="button" id="trocarServico" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left-right"></i> Trocar</button>
+                    </div>
+                    {% if form.categoria.errors or form.subcategoria.errors %}
+                    <div class="text-danger small mt-2">{{ form.categoria.errors }}{{ form.subcategoria.errors }}</div>
+                    {% endif %}
+                </div>
+
+                {% for field in form %}{% if field.name|slice:":5" != "novo_" and field.name|slice:":8" != "excluir_" and field.name != "impacto" %}
+                <div class="mb-3{% if field.name == 'categoria' or field.name == 'subcategoria' %} js-campo-catalogo{% endif %}">
                     <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
                     {{ field }}
                     {% if field.name == 'setor' %}
@@ -21,6 +56,27 @@
                     {% if field.errors %}<div class="text-danger small">{{ field.errors }}</div>{% endif %}
                 </div>
                 {% if field.name == 'subcategoria' %}
+                <h2 class="hd-passo"><span class="hd-passo-num">2</span> Conte os detalhes</h2>
+                {# Incidentes: quem o problema afeta. O JS esconde o bloco quando o serviço é uma requisição. #}
+                <fieldset id="blocoImpacto" class="mb-3">
+                    <legend class="form-label fs-6 mb-2">{{ form.impacto.label }}</legend>
+                    <div class="row g-2">
+                        {% for opcao in form.opcoes_impacto %}
+                        <div class="col-sm-4">
+                            <label class="hd-impacto" for="{{ opcao.radio.id_for_label }}">
+                                {{ opcao.radio.tag }}
+                                <i class="bi {{ opcao.icone }} hd-impacto-icone" aria-hidden="true"></i>
+                                <span class="hd-impacto-nome">{{ opcao.radio.choice_label }}</span>
+                                <span class="hd-impacto-desc">{{ opcao.descricao }}</span>
+                            </label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div id="avisoImpacto" class="form-text text-danger d-none">
+                        <i class="bi bi-exclamation-triangle-fill"></i> Afeta vários setores: a prioridade deste chamado sobe um nível.
+                    </div>
+                    {% if form.impacto.errors %}<div class="text-danger small mt-1">{{ form.impacto.errors }}</div>{% endif %}
+                </fieldset>
                 {# Pedido de novo usuário (só gestores): dados do funcionário. Aparece ao escolher a subcategoria. #}
                 <div id="blocoNovoUsuario" class="hd-bloco-destaque mb-3 d-none">
                     <div class="fw-semibold mb-1"><i class="bi bi-person-plus"></i> Dados do novo funcionário</div>
@@ -51,13 +107,257 @@
                 </div>
                 {% endif %}
                 {% endif %}{% endfor %}
-                <button type="submit" class="btn btn-primary"><i class="bi bi-send"></i> Abrir chamado</button>
+                <div class="d-flex justify-content-end pt-1">
+                    <button type="submit" class="btn btn-primary px-4"><i class="bi bi-send"></i> Abrir chamado</button>
+                </div>
             </form>
         </div>
     </div>
 </div>
 
 <script>
+// Seletor de serviço: busca (sem diferenciar acentos/maiúsculas, todas as palavras), filtro por
+// categoria e lista agrupada. Escolher um serviço preenche os selects de categoria/subcategoria (que
+// ficam ocultos) e mostra o cartão "serviço escolhido". Lê as opções antes de a cascata
+// categoria → subcategoria (script mais abaixo) tirá-las do select.
+(function () {
+    var seletor = document.getElementById('seletorServico');
+    var categoriaSelect = document.getElementById('id_categoria');
+    var subcategoriaSelect = document.getElementById('id_subcategoria');
+    if (!seletor || !categoriaSelect || !subcategoriaSelect) return;
+
+    var input = document.getElementById('buscaCatalogo');
+    var chips = document.getElementById('chipsCategorias');
+    var lista = document.getElementById('listaServicos');
+    var painel = document.getElementById('painelServicos');
+    var escolha = document.getElementById('seletorEscolha');
+    var escolhido = document.getElementById('seletorEscolhido');
+
+    function normalizar(texto) {
+        return (texto || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    }
+
+    var categorias = Array.prototype.filter.call(categoriaSelect.options, function (o) { return o.value; })
+        .map(function (o) { return {id: o.value, nome: o.textContent.trim()}; });
+    var nomeCategoria = {};
+    categorias.forEach(function (c) { nomeCategoria[c.id] = c.nome; });
+    var servicos = Array.prototype.filter.call(subcategoriaSelect.options, function (o) { return o.value; })
+        .map(function (o) {
+            var nome = o.getAttribute('data-nome') || o.textContent.trim();
+            var categoriaId = o.getAttribute('data-categoria');
+            return {
+                id: o.value, nome: nome, categoriaId: categoriaId, categoria: nomeCategoria[categoriaId] || '',
+                tipo: o.getAttribute('data-tipo') || '', chave: normalizar(nome + ' ' + (nomeCategoria[categoriaId] || '')),
+            };
+        });
+    // Só categorias com algum serviço disponível para este usuário.
+    categorias = categorias.filter(function (c) { return servicos.some(function (s) { return s.categoriaId === c.id; }); });
+
+    // Categoria aberta na lista: null = lista recolhida, TODAS = catálogo inteiro, ou o id da categoria.
+    var TODAS = 'todas';
+    var categoriaFiltro = null;
+
+    function termosBusca() { return normalizar(input.value).split(/\s+/).filter(Boolean); }
+    function listaAberta() { return categoriaFiltro !== null || termosBusca().length > 0; }
+
+    function badgeTipo(tipo) {
+        var span = document.createElement('span');
+        var requisicao = normalizar(tipo).indexOf('requisicao') === 0;
+        span.className = 'badge rounded-pill ' + (requisicao ? 'badge-tipo-requisicao' : 'badge-tipo-incidente');
+        span.innerHTML = '<i class="bi ' + (requisicao ? 'bi-clipboard-check' : 'bi-exclamation-diamond') + '"></i> ';
+        span.appendChild(document.createTextNode(tipo || 'Incidente'));
+        return span;
+    }
+
+    // Nome com os trechos buscados destacados (<mark>). NFD sem acentos mantém as posições do texto original.
+    function nomeDestacado(nome, termos) {
+        var chave = normalizar(nome);
+        var marcas = new Array(nome.length).fill(false);
+        termos.forEach(function (t) {
+            var i = chave.indexOf(t);
+            if (i === -1) return;
+            for (var k = i; k < i + t.length && k < nome.length; k++) marcas[k] = true;
+        });
+        var frag = document.createDocumentFragment();
+        var i = 0;
+        while (i < nome.length) {
+            var j = i;
+            while (j < nome.length && marcas[j] === marcas[i]) j++;
+            var texto = document.createTextNode(nome.slice(i, j));
+            if (marcas[i]) { var m = document.createElement('mark'); m.appendChild(texto); frag.appendChild(m); }
+            else frag.appendChild(texto);
+            i = j;
+        }
+        return frag;
+    }
+
+    // Categorias (e "Todas" por último): clicar abre a lista com os serviços dela; clicar de novo recolhe.
+    function desenharChips() {
+        chips.innerHTML = '';
+        categorias.concat([{id: TODAS, nome: 'Todas'}]).forEach(function (c) {
+            var b = document.createElement('button');
+            var ativa = c.id === categoriaFiltro;
+            b.type = 'button';
+            b.className = 'hd-chip' + (c.id === TODAS ? ' hd-chip-todas' : '');
+            b.innerHTML = '<span></span> <i class="bi bi-chevron-down" aria-hidden="true"></i>';
+            b.firstChild.textContent = c.nome;
+            b.setAttribute('aria-expanded', ativa ? 'true' : 'false');
+            b.setAttribute('aria-controls', 'painelServicos');
+            b.addEventListener('click', function () {
+                categoriaFiltro = ativa ? null : c.id;
+                input.value = '';  // escolher uma categoria é navegar por ela inteira
+                desenharChips();
+                desenharLista();
+            });
+            chips.appendChild(b);
+        });
+    }
+
+    function desenharLista() {
+        var aberta = listaAberta();
+        painel.classList.toggle('aberto', aberta);
+        input.setAttribute('aria-expanded', aberta ? 'true' : 'false');
+        if (!aberta) return;  // recolhendo: mantém o conteúdo para a animação
+        var termos = termosBusca();
+        var umaCategoria = categoriaFiltro && categoriaFiltro !== TODAS && !termos.length;
+        var encontrados = servicos.filter(function (s) {
+            return (!umaCategoria || s.categoriaId === categoriaFiltro)
+                && termos.every(function (t) { return s.chave.indexOf(t) !== -1; });
+        });
+        lista.innerHTML = '';
+        if (!encontrados.length) {
+            var vazio = document.createElement('div');
+            vazio.className = 'hd-servicos-vazio';
+            vazio.innerHTML = '<i class="bi bi-search"></i><div class="fw-semibold">Nenhum serviço encontrado</div>'
+                + '<div class="small">Tente outra palavra ou veja todas as categorias.</div>';
+            var limpar = document.createElement('button');
+            limpar.type = 'button';
+            limpar.className = 'btn btn-link btn-sm';
+            limpar.textContent = 'Limpar busca';
+            limpar.addEventListener('click', function () {
+                input.value = '';
+                categoriaFiltro = null;
+                desenharChips();
+                desenharLista();
+                input.focus();
+            });
+            vazio.appendChild(limpar);
+            lista.appendChild(vazio);
+            return;
+        }
+        categorias.forEach(function (c) {
+            var doGrupo = encontrados.filter(function (s) { return s.categoriaId === c.id; });
+            if (!doGrupo.length) return;
+            var grupo = document.createElement('div');
+            grupo.className = 'hd-servicos-grupo';
+            if (!umaCategoria) {  // com uma categoria só aberta, o título seria repetido
+                var titulo = document.createElement('div');
+                titulo.className = 'hd-servicos-grupo-titulo';
+                titulo.textContent = c.nome;
+                grupo.appendChild(titulo);
+            }
+            doGrupo.forEach(function (s) {
+                var b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'hd-servico';
+                b.dataset.id = s.id;
+                var nome = document.createElement('span');
+                nome.className = 'hd-servico-nome';
+                nome.appendChild(nomeDestacado(s.nome, termos));
+                b.appendChild(nome);
+                b.appendChild(badgeTipo(s.tipo));
+                b.addEventListener('click', function () { escolher(s, true); });
+                grupo.appendChild(b);
+            });
+            lista.appendChild(grupo);
+        });
+    }
+
+    function botoesServico() {
+        return listaAberta() ? Array.prototype.slice.call(lista.querySelectorAll('.hd-servico')) : [];
+    }
+
+    function mostrarEscolhido(s) {
+        document.getElementById('escolhidoNome').textContent = s.nome;
+        document.getElementById('escolhidoCategoria').textContent = s.categoria;
+        var tipo = document.getElementById('escolhidoTipo');
+        tipo.innerHTML = '';
+        tipo.appendChild(badgeTipo(s.tipo));
+        escolha.classList.add('d-none');
+        escolhido.classList.remove('d-none');
+    }
+
+    function escolher(s, focarProximo) {
+        categoriaSelect.value = s.categoriaId;
+        categoriaSelect.dispatchEvent(new Event('change'));  // a cascata mostra as subcategorias dela
+        subcategoriaSelect.value = s.id;
+        subcategoriaSelect.dispatchEvent(new Event('change'));  // campos de pedido de usuário, se houver
+        mostrarEscolhido(s);
+        if (!focarProximo) return;
+        // Próximo passo: impacto (incidente) ou dados do funcionário (pedido de usuário); senão, a descrição.
+        var bloco = document.querySelector('#blocoImpacto:not(.d-none), #blocoNovoUsuario:not(.d-none), #blocoExcluirUsuario:not(.d-none)');
+        var proximo = (bloco && (bloco.querySelector('input:checked') || bloco.querySelector('input, textarea')))
+            || document.getElementById('id_descricao');
+        if (proximo) proximo.focus();
+    }
+
+    document.getElementById('trocarServico').addEventListener('click', function () {
+        escolhido.classList.add('d-none');
+        escolha.classList.remove('d-none');
+        input.value = '';
+        categoriaFiltro = null;
+        desenharChips();
+        desenharLista();
+        input.focus();
+    });
+
+    input.addEventListener('input', function () {
+        if (categoriaFiltro !== null) {  // a busca sempre olha o catálogo inteiro
+            categoriaFiltro = null;
+            desenharChips();
+        }
+        desenharLista();
+    });
+    input.addEventListener('keydown', function (e) {
+        var botoes = botoesServico();
+        if (e.key === 'Enter') {
+            e.preventDefault();  // Enter na busca nunca envia o chamado; escolhe o primeiro resultado
+            if (botoes.length) botoes[0].click();
+        } else if (e.key === 'ArrowDown' && botoes.length) {
+            e.preventDefault();
+            botoes[0].focus();
+        } else if (e.key === 'Escape' && listaAberta()) {
+            e.preventDefault();
+            input.value = '';
+            categoriaFiltro = null;
+            desenharChips();
+            desenharLista();
+        }
+    });
+    // Setas navegam entre os serviços da lista; Esc volta para a busca.
+    lista.addEventListener('keydown', function (e) {
+        var botoes = botoesServico();
+        var i = botoes.indexOf(document.activeElement);
+        if (i === -1) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            var proximo = botoes[i + (e.key === 'ArrowDown' ? 1 : -1)];
+            if (proximo) proximo.focus(); else if (e.key === 'ArrowUp') input.focus();
+        } else if (e.key === 'Escape') {
+            input.focus();
+        }
+    });
+
+    // Liga o seletor e esconde os selects (sem JS, ficam os selects).
+    seletor.classList.remove('d-none');
+    document.querySelectorAll('.js-campo-catalogo').forEach(function (el) { el.classList.add('d-none'); });
+    desenharChips();
+    desenharLista();
+    // Formulário reexibido (erro de validação): mantém o serviço já escolhido.
+    var atual = servicos.filter(function (s) { return s.id === subcategoriaSelect.value; })[0];
+    if (atual) escolher(atual, false);
+})();
+
 // Pedidos de usuário (só gestores): mostra os campos de criação ou de exclusão conforme a subcategoria
 // escolhida; nesses casos a descrição é opcional.
 (function () {
@@ -66,11 +366,15 @@
     var blocoExcluir = document.getElementById('blocoExcluirUsuario');
     if (!select || !blocoCriar || !blocoExcluir) return;
     var descricao = document.getElementById('id_descricao');
+    var blocoImpacto = document.getElementById('blocoImpacto');
     function atualizar() {
         var opcao = select.options[select.selectedIndex];
         var pedido = (opcao && opcao.dataset.pedidoUsuario) || '';
         blocoCriar.classList.toggle('d-none', pedido !== 'criacao');
         blocoExcluir.classList.toggle('d-none', pedido !== 'exclusao');
+        if (blocoImpacto) {  // impacto só em incidentes
+            blocoImpacto.classList.toggle('d-none', !(opcao && opcao.value && opcao.dataset.tipo === 'Incidente'));
+        }
         if (descricao) {
             descricao.placeholder = pedido === 'criacao' ? 'Opcional: observações para a TI (cargo, acessos necessários...)'
                 : pedido === 'exclusao' ? 'Opcional: observações para a TI (data de saída, equipamentos a devolver...)' : '';
@@ -79,6 +383,19 @@
     select.addEventListener('change', atualizar);
     var categoria = document.getElementById('id_categoria');
     if (categoria) categoria.addEventListener('change', function () { setTimeout(atualizar, 0); });
+    atualizar();
+})();
+
+// Aviso quando o impacto escolhido é "vários setores" (eleva a prioridade).
+(function () {
+    var aviso = document.getElementById('avisoImpacto');
+    var radios = document.querySelectorAll('input[name="impacto"]');
+    if (!aviso || !radios.length) return;
+    function atualizar() {
+        var marcado = document.querySelector('input[name="impacto"]:checked');
+        aviso.classList.toggle('d-none', !(marcado && marcado.value === 'varios_setores'));
+    }
+    radios.forEach(function (r) { r.addEventListener('change', atualizar); });
     atualizar();
 })();
 

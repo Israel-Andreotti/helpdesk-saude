@@ -28,7 +28,7 @@ class AtivoListView(AtendenteRequiredMixin, BuscaObrigatoriaMixin, ListView):
         'lotacao': ('Lotação', (
             F('setor__nome').asc(nulls_last=True), 'funcionario__first_name', 'funcionario__last_name',
         ) + MARCA_MODELO),
-        'recentes': ('Cadastro mais recente', ('-criado_em',)),
+        'recentes': ('Cadastro mais recente', ('-criado_em', '-pk')),  # pk desempata cadastros no mesmo instante
     }
     ordem_padrao = 'marca'
 

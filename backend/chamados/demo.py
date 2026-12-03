@@ -22,7 +22,7 @@ from django.utils import timezone
 
 from usuarios.models import Setor, Usuario
 
-from .models import Chamado, EventoChamado, ProcedimentoEntry, Subcategoria
+from .models import Chamado, EventoChamado, Impacto, ProcedimentoEntry, Subcategoria, TipoChamado
 
 PREFIXO = 'demo.'
 CHANCE_ABRIR = 0.6  # por passo; com o cron a cada 10 min, dá uns 3 a 4 chamados por hora
@@ -172,15 +172,16 @@ class Simulador:
         solicitante = self.rng.choice(self.solicitantes)
         subcategoria = self.rng.choice(list(Subcategoria.objects.select_related('categoria').filter(pedido_usuario='')))
         descricao = self.rng.choice(DESCRICOES.get(subcategoria.nome) or [DESCRICAO_GENERICA.format(servico=subcategoria.nome.lower())])
+        impacto = ''
+        if subcategoria.tipo == TipoChamado.INCIDENTE:  # como no formulário: incidente sempre informa o impacto
+            impacto = self.rng.choices(
+                [Impacto.INDIVIDUAL, Impacto.SETOR, Impacto.VARIOS_SETORES], weights=[70, 22, 8],
+            )[0]
         chamado = Chamado.objects.create(
             titulo=subcategoria.nome, descricao=descricao, solicitante=solicitante, setor=solicitante.setor,
-            categoria=subcategoria.categoria, subcategoria=subcategoria,
+            categoria=subcategoria.categoria, subcategoria=subcategoria, impacto=impacto,
         )
-        texto = f'Abriu o chamado ({chamado.get_tipo_display().lower()}) — prioridade {chamado.get_prioridade_display()}'
-        if chamado.prioridade != subcategoria.prioridade:
-            texto += ' (elevada por setor crítico)'
-        texto += f', prazo de SLA {timezone.localtime(chamado.prazo_sla):%d/%m/%Y %H:%M}.'
-        chamado.registrar_evento(EventoChamado.Tipo.ABERTURA, solicitante, texto)
+        chamado.registrar_evento(EventoChamado.Tipo.ABERTURA, solicitante, chamado.descricao_abertura())
         self._registrar(chamado, 'aberto')
         return chamado
 

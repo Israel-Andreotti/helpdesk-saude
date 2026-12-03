@@ -2,7 +2,10 @@ import re
 
 from django import forms
 
-from .models import Categoria, Chamado, ProcedimentoEntry, SLAPrioridade, Subcategoria
+from .models import (
+    DESCRICAO_IMPACTO, ICONE_IMPACTO, Categoria, Chamado, Impacto, ProcedimentoEntry, SLAPrioridade, Subcategoria,
+    TipoChamado,
+)
 
 
 class PlaceholderSelect(forms.Select):
@@ -34,13 +37,15 @@ class SetorSelect(PlaceholderSelect):
 
 
 class SubcategoriaSelect(PlaceholderSelect):
-    """Select que anota cada <option> com data-categoria, para o JS de cascata filtrar no template."""
+    """Select que anota cada <option> com data-categoria (cascata) e data-nome/data-tipo (busca no
+    catálogo), para o JS do template."""
 
     def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
         option = super().create_option(name, value, label, selected, index, subindex, attrs)
         if value not in (None, ''):
             subcategoria = value.instance  # já carregada pelo queryset (sem consulta por opção)
             option['attrs']['data-categoria'] = subcategoria.categoria_id
+            option['attrs']['data-nome'] = subcategoria.nome
             option['attrs']['data-tipo'] = subcategoria.get_tipo_display()
             if subcategoria.pedido_usuario:
                 option['attrs']['data-pedido-usuario'] = subcategoria.pedido_usuario
@@ -48,6 +53,11 @@ class SubcategoriaSelect(PlaceholderSelect):
 
 
 class ChamadoCreateForm(forms.ModelForm):
+    # Só incidentes: quem o problema afeta. Obrigatório para incidente (ver clean); o template só mostra
+    # o campo quando a subcategoria escolhida é incidente. Vários setores sobe a prioridade (Chamado.save).
+    impacto = forms.ChoiceField(label='Quem é afetado pelo problema?', choices=Impacto.choices, required=False,
+                                widget=forms.RadioSelect)
+
     # Dados do funcionário: só para a subcategoria de criação de usuário, que apenas gestores
     # (solicitantes VIP) podem abrir. O template mostra estes campos ao escolhê-la.
     novo_first_name = forms.CharField(label='Nome do funcionário', max_length=150, required=False,
@@ -73,7 +83,7 @@ class ChamadoCreateForm(forms.ModelForm):
 
     class Meta:
         model = Chamado
-        fields = ['categoria', 'subcategoria', 'setor', 'descricao']
+        fields = ['categoria', 'subcategoria', 'impacto', 'setor', 'descricao']
         widgets = {
             'categoria': PlaceholderSelect(attrs={'class': 'form-select', 'id': 'id_categoria'}),
             'subcategoria': SubcategoriaSelect(attrs={'class': 'form-select', 'id': 'id_subcategoria'}),
@@ -100,12 +110,25 @@ class ChamadoCreateForm(forms.ModelForm):
         if usuario is not None and usuario.setor_id and not self.is_bound:
             self.fields['setor'].initial = usuario.setor_id
 
+    @property
+    def opcoes_impacto(self):
+        """Opções de impacto para o template montar os cartões: o radio, a frase de ajuda e o ícone."""
+        return [
+            {'radio': radio, 'descricao': DESCRICAO_IMPACTO[radio.data['value']], 'icone': ICONE_IMPACTO[radio.data['value']]}
+            for radio in self['impacto']
+        ]
+
     def clean(self):
         cleaned_data = super().clean()
         categoria = cleaned_data.get('categoria')
         subcategoria = cleaned_data.get('subcategoria')
         if categoria and subcategoria and subcategoria.categoria_id != categoria.id:
             self.add_error('subcategoria', 'Selecione uma subcategoria pertencente à categoria escolhida.')
+        if subcategoria and subcategoria.tipo == TipoChamado.INCIDENTE:
+            if not cleaned_data.get('impacto'):
+                self.add_error('impacto', 'Informe quem é afetado pelo problema.')
+        else:
+            cleaned_data['impacto'] = ''  # requisição não tem impacto
         if subcategoria and subcategoria.so_gestor and not self.pode_pedir_usuario:
             self.add_error('subcategoria', 'Somente gestores (solicitantes VIP) podem pedir a criação ou exclusão de usuários.')
         if subcategoria and subcategoria.exclui_usuario:
@@ -212,7 +235,7 @@ class ProcedimentoEntryForm(forms.ModelForm):
             'texto': forms.Textarea(attrs={
                 'class': 'form-control',
                 'rows': 3,
-                'placeholder': 'Descreva o procedimento realizado...',
+                'placeholder': 'Escreva o que foi feito ou o que o solicitante precisa saber...',
             }),
         }
 

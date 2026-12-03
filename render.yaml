@@ -1,0 +1,32 @@
+# Blueprint do Render: cria o serviço web do Helpdesk (plano gratuito) a partir deste repositório.
+# O banco é um Postgres externo (Neon, gratuito): a connection string vai em DATABASE_URL.
+# Valores com "sync: false" são pedidos no painel do Render na hora de criar o serviço.
+services:
+  - type: web
+    name: helpdesk-saude
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # collectstatic, migrate, administrador inicial e gunicorn (ver backend/start.sh).
+    startCommand: bash start.sh
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: DEBUG
+        value: "False"
+      # Chave forte (50+ caracteres), senão o Django não sobe. Gere com:
+      #   python -c "import secrets; print(secrets.token_urlsafe(50))"
+      - key: SECRET_KEY
+        sync: false
+      # Neon > Connection Details, conexão direta (sem pooling), terminando em ?sslmode=require.
+      - key: DATABASE_URL
+        sync: false
+      # Administrador criado na primeira subida (nunca altera uma conta que já exista).
+      - key: DJANGO_SUPERUSER_USERNAME
+        sync: false
+      - key: DJANGO_SUPERUSER_EMAIL
+        sync: false
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false

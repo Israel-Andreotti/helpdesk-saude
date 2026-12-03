@@ -1,0 +1,1 @@
+{% if impacto %}<span class="badge rounded-pill hd-impacto-badge impacto-{{ impacto }}" title="Impacto informado pelo solicitante: {{ descricao }}"><i class="bi {{ icone }}" aria-hidden="true"></i> {% if prefixo %}Impacto: {% endif %}{{ rotulo }}</span>{% elif vazio %}<span class="text-muted-hd" title="{{ vazio_titulo }}">—</span>{% endif %}

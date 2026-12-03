@@ -2,201 +2,538 @@
 {% load chamado_extras %}
 {% block title %}{{ chamado.codigo }}{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-    <div>
-        <a href="{% url 'chamados:list' %}" class="text-decoration-none small text-muted-hd"><i class="bi bi-arrow-left"></i> Voltar</a>
-        <h1 class="h3 mb-2 mt-1"><span class="hd-ticket-id">{{ chamado.codigo }}</span> {{ chamado.titulo }}</h1>
-        {% tipo_badge chamado.tipo %}
-        <span class="badge rounded-pill {{ chamado.status|status_badge }}">{{ chamado.get_status_display }}</span>
-        <span class="badge rounded-pill {{ chamado.prioridade|prioridade_badge }}">{{ chamado.get_prioridade_display }}</span>
-        {% if chamado.sla_estourado %}<span class="badge rounded-pill bg-danger text-white"><i class="bi bi-exclamation-triangle-fill"></i> SLA estourado</span>{% endif %}
+<a href="{% url 'chamados:list' %}" class="btn btn-sm btn-outline-secondary hd-voltar mb-3"><i class="bi bi-arrow-left" aria-hidden="true"></i>Voltar</a>
+
+{# Um só painel: cabeçalho com a ação principal, conversa (linha do tempo + compositor) e coluna lateral. #}
+<div class="hd-chamado mb-4">
+    <div class="hd-chamado-cabecalho">
+        <div class="min-w-0">
+            {# Serviço e setor em destaque (o que e onde); o código logo abaixo. #}
+            <h1 class="h4 mb-0">{{ chamado.titulo }}{% if chamado.setor %} <span class="hd-titulo-setor">&middot; {{ chamado.setor }}</span>{% endif %}</h1>
+            <div class="hd-ticket-id small mb-2">{{ chamado.codigo }}</div>
+            {# Por ordem de importância: status (maior, à esquerda), prioridade, tipo e impacto. #}
+            <div class="hd-cabecalho-badges d-flex flex-wrap align-items-center gap-2">
+                <span class="badge rounded-pill hd-badge-status {{ chamado.status|status_badge }}">
+                    <i class="bi {% if chamado.status == 'fechado' %}bi-lock-fill{% elif chamado.status == 'aguardando_solicitante' %}bi-pause-circle-fill{% elif chamado.status == 'aguardando_fornecedor' %}bi-hourglass-split{% elif chamado.status == 'em_andamento' %}bi-play-circle-fill{% else %}bi-circle{% endif %}" aria-hidden="true"></i>
+                    {{ chamado.get_status_display }}
+                </span>
+                <span class="badge rounded-pill {{ chamado.prioridade|prioridade_badge }}">
+                    <i class="bi bi-flag-fill" aria-hidden="true"></i> Prioridade {{ chamado.get_prioridade_display|lower }}
+                </span>
+                {% tipo_badge chamado.tipo %}
+                {% impacto_badge chamado.impacto prefixo=True %}
+            </div>
+        </div>
+        {# Quem atende fica junto da ação principal: assumir (sem técnico), encerrar ou avaliar. #}
+        <div class="hd-cabecalho-acao">
+            <span class="hd-cabecalho-estado">
+                {% if chamado.atendente %}
+                    {% if chamado.atendente_id == user.pk and not chamado.encerrado %}
+                    <i class="bi bi-person-check-fill text-success" aria-hidden="true"></i> Você está atendendo este chamado
+                    {% else %}
+                    <i class="bi bi-person-fill" aria-hidden="true"></i> {% if chamado.encerrado %}Atendido{% else %}Em atendimento{% endif %} por <strong>{{ chamado.atendente.get_full_name|default:chamado.atendente.username }}</strong>
+                    {% endif %}
+                {% elif fechado_sem_tecnico.automatico %}
+                <i class="bi bi-gear" aria-hidden="true"></i> Fechado automaticamente
+                {% elif fechado_sem_tecnico.por %}
+                <i class="bi bi-person-dash" aria-hidden="true"></i> Sem técnico atribuído &middot; fechado por {{ fechado_sem_tecnico.por }}
+                {% elif fechado_sem_tecnico %}
+                <i class="bi bi-person-dash" aria-hidden="true"></i> Sem técnico atribuído
+                {% elif pode_gerenciar %}
+                <i class="bi bi-person-dash" aria-hidden="true"></i> Sem técnico atribuído
+                {% else %}
+                <i class="bi bi-hourglass-split" aria-hidden="true"></i> Aguardando um técnico
+                {% endif %}
+            </span>
+            {% if pode_editar %}
+                {% if chamado.atendente %}
+                <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#encerrarModal">
+                    <i class="bi bi-check-circle-fill"></i> Encerrar chamado
+                </button>
+                {% else %}
+                <form method="post" action="{% url 'chamados:pegar' chamado.pk %}" class="m-0">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-success"><i class="bi bi-person-check"></i> Assumir chamado</button>
+                </form>
+                {% endif %}
+            {% elif pode_avaliar %}
+            <button type="button" class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#avaliacaoModal">
+                <i class="bi bi-star-fill"></i> Avaliar atendimento
+            </button>
+            {% endif %}
+        </div>
     </div>
-    {% if pode_editar %}
-    <div class="d-flex flex-wrap gap-2">
-        {% if not chamado.atendente %}
-        <form method="post" action="{% url 'chamados:pegar' chamado.pk %}" class="m-0">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-hand-index-thumb"></i> Pegar chamado</button>
-        </form>
-        {% endif %}
-        {% if chamado.status == 'aguardando_solicitante' %}
-        <form method="post" action="{% url 'chamados:retomar' chamado.pk %}" class="m-0">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-play-circle"></i> Retomar atendimento</button>
-        </form>
-        {% else %}
-        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#aguardarModal">
-            <i class="bi bi-pause-circle"></i> Aguardar solicitante
-        </button>
-        {% endif %}
-        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#reatribuirModal">
-            <i class="bi bi-arrow-left-right"></i> Reatribuir
-        </button>
-    </div>
-    {% endif %}
-</div>
 
-{% if chamado.sla_pausado and not chamado.encerrado %}
-<div class="alert alert-secondary d-flex align-items-center gap-2">
-    <i class="bi bi-pause-circle-fill"></i>
-    <span>
-        Aguardando o solicitante desde {{ chamado.sla_pausado_em|date:'d/m/Y H:i' }} — <strong>SLA pausado</strong>.
-        {% if pode_gerenciar %}Volta a contar quando o solicitante responder ou o atendimento for retomado.{% endif %}
-    </span>
-</div>
-{% endif %}
-
-{% if chamado.status == 'fechado' %}
-<div class="alert alert-secondary d-flex align-items-center gap-2">
-    <i class="bi bi-lock-fill"></i>
-    <span>
-        Chamado fechado{% if chamado.fechado_em %} em {{ chamado.fechado_em|date:'d/m/Y H:i' }}{% endif %}{% if pode_gerenciar %} — somente leitura{% endif %}.
-        {% if chamado.pode_reabrir %}O solicitante pode reabri-lo até {{ chamado.prazo_reabertura|date:'d/m/Y H:i' }}.{% endif %}
-    </span>
-</div>
-{% endif %}
-
-<div class="row mb-4">
-    <div class="col-lg-6">
-        <div class="hd-card h-100 d-flex flex-column justify-content-center">
-            <h2 class="h6 text-uppercase text-muted-hd mb-3">Solicitante</h2>
-            <div class="d-flex align-items-center gap-3">
-                <div class="hd-avatar"><i class="bi bi-person-fill"></i></div>
-                <div>
-                    <div class="fw-semibold">
-                        {{ chamado.solicitante }}
-                        {% if chamado.solicitante.vip %}<span class="badge rounded-pill badge-vip" title="Solicitante VIP — SLA reduzido"><i class="bi bi-star-fill"></i> VIP</span>{% endif %}
-                    </div>
-                    <div class="small text-muted-hd mt-1"><i class="bi bi-diagram-3"></i> {{ chamado.setor|default:'Setor não informado' }}{% if chamado.setor.critico %} <span class="badge rounded-pill prioridade-critica" title="Chamados deste setor sobem um nível de prioridade"><i class="bi bi-exclamation-triangle-fill"></i> Setor crítico</span>{% endif %}</div>
-                    {% if chamado.solicitante.email %}<div class="small text-muted-hd mt-1"><i class="bi bi-envelope"></i> {{ chamado.solicitante.email }}</div>{% endif %}
-                    {% if chamado.solicitante.telefone %}<div class="small text-muted-hd mt-1"><i class="bi bi-telephone"></i> {{ chamado.solicitante.telefone }}</div>{% endif %}
+    {% if chamado.impacto and pode_gerenciar or chamado.sla_pausado and not chamado.encerrado or chamado.status == 'aguardando_fornecedor' or chamado.status == 'fechado' %}
+    <div class="hd-chamado-avisos">
+        {% if chamado.impacto and pode_gerenciar %}
+        {# Equipe: o alcance do incidente em destaque. #}
+        <div class="hd-impacto-painel impacto-{{ chamado.impacto }}">
+            <i class="bi {{ chamado.icone_impacto }} hd-impacto-painel-icone" aria-hidden="true"></i>
+            <div>
+                <div class="hd-impacto-painel-titulo">Impacto: {{ chamado.get_impacto_display }}</div>
+                <div class="small">
+                    {{ chamado.descricao_impacto }} Informado pelo solicitante na abertura.
+                    {% if chamado.impacto == 'varios_setores' %}<strong>Este impacto eleva a prioridade em um nível na abertura (até crítica).</strong>{% endif %}
                 </div>
             </div>
         </div>
-    </div>
+        {% endif %}
 
-    <div class="col-lg-6">
-        <div class="hd-card h-100 d-flex flex-column justify-content-center">
-            <h2 class="h6 text-uppercase text-muted-hd mb-3">Detalhes do chamado</h2>
-            <dl class="mb-0">
-                <dt class="text-muted-hd small">Categoria</dt>
-                <dd>{{ chamado.categoria|default:'-' }}{% if chamado.subcategoria %} &rsaquo; {{ chamado.subcategoria.nome }}{% endif %}</dd>
-                <dt class="text-muted-hd small">Técnico</dt>
-                <dd>{{ chamado.atendente|default:'Não atribuído' }}</dd>
-                <dt class="text-muted-hd small">Aberto em</dt>
-                <dd>{{ chamado.criado_em|date:'d/m/Y H:i' }}</dd>
-                <dt class="text-muted-hd small">Prazo SLA</dt>
-                <dd class="mb-0">
-                    {% if chamado.sla_concluido %}
-                    <span class="text-muted-hd">{{ chamado.prazo_sla|date:'d/m/Y H:i' }} &middot; encerrado</span>
-                    {% else %}
-                    <div class="d-flex justify-content-between small mb-1">
-                        {% if chamado.sla_pausado %}
-                        <span class="sla-tempo sla-{{ chamado.sla_cor }} fw-semibold"><i class="bi bi-pause-fill"></i> Pausado{% if chamado.sla_estourado %} · <span class="text-danger" title="O prazo estourou antes da pausa">estourado</span>{% endif %}</span>
-                        {% else %}
-                        <span class="sla-tempo sla-{{ chamado.sla_cor }} fw-semibold">{{ chamado.sla_tempo_restante_display }}</span>
-                        {% endif %}
-                        {# Pausado não tem prazo fixo: ele é estendido pelo tempo parado ao retomar. #}
-                        {% if not chamado.sla_pausado %}<span class="text-muted-hd">{{ chamado.prazo_sla|date:'d/m/Y H:i' }}</span>{% endif %}
+        {% if chamado.sla_pausado and not chamado.encerrado %}
+        <div class="alert alert-secondary d-flex align-items-center gap-2 mb-0">
+            <i class="bi bi-pause-circle-fill"></i>
+            <span>
+                Aguardando o solicitante desde {{ chamado.sla_pausado_em|date:'d/m/Y H:i' }} — <strong>SLA pausado</strong>.
+                {% if pode_gerenciar %}Volta a contar quando o solicitante responder ou o atendimento for retomado.{% endif %}
+            </span>
+        </div>
+        {% endif %}
+
+        {% if chamado.status == 'aguardando_fornecedor' %}
+        {# Espera por fornecedor: o SLA não pausa. O protocolo externo é dado interno (só a equipe vê). #}
+        <div class="alert alert-secondary d-flex align-items-center gap-2 mb-0">
+            <i class="bi bi-hourglass-split"></i>
+            <span>
+                Aguardando o fornecedor <strong>{{ chamado.fornecedor_espera|default:'—' }}</strong>
+                {% if chamado.aguardando_fornecedor_em %}desde {{ chamado.aguardando_fornecedor_em|date:'d/m/Y H:i' }}{% endif %}
+                {% if pode_gerenciar and chamado.protocolo_fornecedor %}&middot; protocolo {{ chamado.protocolo_fornecedor }}{% endif %}
+                — o SLA continua contando.
+            </span>
+        </div>
+        {% endif %}
+
+        {% if chamado.status == 'fechado' %}
+        {# Um só aviso de encerramento: quando fechou e, dentro do prazo, quanto tempo resta para reabrir. #}
+        <div class="alert alert-secondary d-flex flex-wrap align-items-center gap-2 mb-0">
+            <i class="bi bi-lock-fill"></i>
+            <span class="flex-grow-1">
+                Chamado fechado{% if chamado.fechado_em %} em {{ chamado.fechado_em|date:'d/m/Y \à\s H:i' }}{% endif %}{% if pode_gerenciar %} — somente leitura{% endif %}
+                {% if chamado.pode_reabrir %}
+                &middot; {% if pode_reabrir %}Você pode{% else %}O solicitante pode{% endif %} reabrir nas próximas
+                <strong>{{ chamado.prazo_reabertura|tempo_ate }}</strong> (até {{ chamado.prazo_reabertura|date:'d/m H:i' }})
+                {% endif %}
+            </span>
+            {% if pode_reabrir %}
+            <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="collapse" data-bs-target="#reabrirChamado"
+                    aria-expanded="false" aria-controls="reabrirChamado">
+                <i class="bi bi-arrow-counterclockwise"></i> Reabrir chamado
+            </button>
+            <div class="collapse w-100" id="reabrirChamado">
+                <form method="post" action="{% url 'chamados:reabrir' chamado.pk %}" class="pt-2">
+                    {% csrf_token %}
+                    <label class="form-label" for="reabrirTexto">O que ainda não foi resolvido?</label>
+                    <textarea name="texto" id="reabrirTexto" class="form-control mb-2" rows="3" required
+                              placeholder="Descreva o que continua acontecendo..."></textarea>
+                    <button type="submit" class="btn btn-danger"><i class="bi bi-arrow-counterclockwise"></i> Confirmar reabertura</button>
+                    <div class="form-text mt-2">O chamado volta para o técnico continuar o atendimento.</div>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="row g-0">
+        {# ---------------------------------------------------------------- conversa #}
+        <div class="col-lg-8 hd-chamado-conversa">
+            {% if solicitacao_usuario or chamado.avaliacao %}
+            {# Topo: pedido de novo usuário e avaliação, quando houver (o relato fica no histórico). #}
+            <div class="hd-chamado-topo">
+                {% if solicitacao_usuario %}
+                {# Pedido de novo usuário: dados informados pelo gestor e o link de ativação para repassar. #}
+                <div class="hd-bloco hd-bloco-sucesso">
+                    <h2 class="h6 text-uppercase text-muted-hd mb-3"><i class="bi bi-person-plus"></i> Novo usuário</h2>
+                    <div class="row g-2 small mb-3">
+                        <div class="col-sm-6"><span class="text-muted-hd">Funcionário:</span> {{ solicitacao_usuario.nome_completo }}</div>
+                        <div class="col-sm-6"><span class="text-muted-hd">E-mail:</span> {{ solicitacao_usuario.email }}</div>
+                        <div class="col-sm-6"><span class="text-muted-hd">Setor:</span> {{ solicitacao_usuario.setor|default:'—' }}</div>
+                        <div class="col-sm-6"><span class="text-muted-hd">Telefone:</span> {{ solicitacao_usuario.telefone|default:'—' }}</div>
                     </div>
-                    <div class="sla-bar-track">
-                        <div class="sla-bar-fill sla-{{ chamado.sla_cor }}" style="width: {{ chamado.sla_percentual }}%"></div>
+
+                    {% if not solicitacao_usuario.usuario %}
+                        {% if pode_editar %}
+                        <a href="{% url 'usuarios:cadastrar' %}?chamado={{ chamado.pk }}" class="btn btn-success"><i class="bi bi-person-plus"></i> Criar usuário a partir deste chamado</a>
+                        {% elif not pode_gerenciar %}
+                        <p class="mb-0 text-muted-hd"><i class="bi bi-hourglass-split"></i> A TI vai criar o acesso. Quando estiver pronto, o link de ativação aparece aqui.</p>
+                        {% endif %}
+                    {% elif solicitacao_usuario.ativado_em %}
+                        <p class="mb-0 text-success"><i class="bi bi-check-circle-fill"></i> Conta ativada em {{ solicitacao_usuario.ativado_em|date:'d/m/Y H:i' }} — login <strong>{{ solicitacao_usuario.usuario.username }}</strong>.</p>
+                    {% elif link_ativacao %}
+                        <label class="form-label small mb-1" for="linkAtivacao">Link de ativação de <strong>{{ solicitacao_usuario.first_name }}</strong> (login <strong>{{ solicitacao_usuario.usuario.username }}</strong>)</label>
+                        <div class="input-group mb-2">
+                            <input type="text" class="form-control" id="linkAtivacao" value="{{ link_ativacao }}" readonly>
+                            <button type="button" class="btn btn-outline-primary" id="copiarLinkAtivacao"><i class="bi bi-clipboard"></i> Copiar</button>
+                        </div>
+                        <p class="small text-muted-hd mb-0">
+                            Envie ao funcionário: ao abrir, ele cria a própria senha. Uso único, válido até
+                            <strong>{{ solicitacao_usuario.link_valido_ate|date:'d/m/Y H:i' }}</strong>.
+                        </p>
+                    {% else %}
+                        <p class="mb-2 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> O link de ativação expirou em {{ solicitacao_usuario.link_valido_ate|date:'d/m/Y H:i' }} sem ser usado.</p>
+                        {% if pode_editar %}
+                        <form method="post" action="{% url 'chamados:novo_link_ativacao' chamado.pk %}" class="m-0">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-outline-success btn-sm"><i class="bi bi-arrow-repeat"></i> Gerar novo link</button>
+                        </form>
+                        {% elif not pode_gerenciar %}
+                        <p class="small text-muted-hd mb-0">Responda no chamado pedindo um novo link à TI.</p>
+                        {% endif %}
+                    {% endif %}
+                </div>
+                <script>
+                document.addEventListener('DOMContentLoaded', function () {
+                    var botao = document.getElementById('copiarLinkAtivacao');
+                    var campo = document.getElementById('linkAtivacao');
+                    if (!botao || !campo) return;
+                    botao.addEventListener('click', function () {
+                        campo.select();
+                        var feito = function () { botao.innerHTML = '<i class="bi bi-check2"></i> Copiado'; setTimeout(function () { botao.innerHTML = '<i class="bi bi-clipboard"></i> Copiar'; }, 2000); };
+                        if (navigator.clipboard) { navigator.clipboard.writeText(campo.value).then(feito, function () { document.execCommand('copy'); feito(); }); }
+                        else { document.execCommand('copy'); feito(); }
+                    });
+                });
+                </script>
+                {% endif %}
+
+                {% if chamado.avaliacao %}
+                <div class="hd-bloco">
+                    <h2 class="h6 text-uppercase text-muted-hd mb-2">{% if pode_gerenciar %}Avaliação do solicitante{% else %}Sua avaliação{% endif %}</h2>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="hd-estrelas-fixas" role="img" aria-label="{{ chamado.avaliacao }} de 5 estrelas">{% for nota in '12345' %}<i class="bi {% if forloop.counter <= chamado.avaliacao %}bi-star-fill{% else %}bi-star{% endif %}" aria-hidden="true"></i>{% endfor %}</span>
+                        <span class="fw-semibold">{{ chamado.avaliacao }} de 5 · {{ chamado.avaliacao_classificacao }}</span>
+                    </div>
+                    {% if chamado.avaliacao_comentario %}
+                    <blockquote class="hd-avaliacao-comentario mb-0 mt-2">{{ chamado.avaliacao_comentario|linebreaksbr }}</blockquote>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+            {% endif %}
+
+            {# Histórico: relato, procedimentos e eventos numa caixa com rolagem própria, mais recentes no topo. #}
+            <div class="hd-fluxo-titulo">
+                <h2 class="hd-lateral-rotulo mb-0" id="historicoTitulo">Histórico</h2>
+            </div>
+            <div class="hd-chamado-fluxo" tabindex="0" role="region" aria-labelledby="historicoTitulo">
+                {% for tipo_item, entrada in linha_do_tempo reversed %}
+                {% if tipo_item == 'evento' %}
+                <div class="hd-evento">
+                    <span class="hd-evento-icone" aria-hidden="true"><i class="bi {{ entrada.icone }}"></i></span>
+                    <span>
+                        <strong>{{ entrada.autor_display }}</strong>
+                        {{ entrada.descricao|lower|slice:":1" }}{{ entrada.descricao|slice:"1:" }}
+                        <span class="text-muted-hd">&middot; {{ entrada.criado_em|date:'d/m/Y H:i' }}</span>
+                        {% if not entrada.publico %}<span class="badge rounded-pill status-aguardando ms-1" title="Visível só para a equipe">interno</span>{% endif %}
+                    </span>
+                </div>
+                {% elif tipo_item == 'sla_vencido' %}
+                <div class="hd-evento hd-evento-alerta">
+                    <span class="hd-evento-icone" aria-hidden="true"><i class="bi bi-clock-history"></i></span>
+                    <span>Prazo de SLA vencido{% if entrada.fornecedor %} durante a espera pelo fornecedor {{ entrada.fornecedor }}{% endif %} &middot; {{ entrada.criado_em|date:'d/m/Y H:i' }}</span>
+                </div>
+                {% else %}
+                <div class="hd-msg">
+                    <span class="hd-msg-avatar{% if entrada.autor_id != chamado.solicitante_id %} hd-msg-avatar-equipe{% endif %}" aria-hidden="true">{{ entrada.autor.get_full_name|default:entrada.autor.username|iniciais }}</span>
+                    <div class="hd-msg-balao hd-msg-{{ entrada.tipo }}">
+                        <div class="hd-msg-meta d-flex flex-wrap justify-content-between gap-1">
+                            <span><strong>{{ entrada.autor.get_full_name|default:entrada.autor.username }}</strong> &middot; {{ entrada.criado_em|date:'d/m/Y H:i' }}</span>
+                            {% if entrada.tipo == 'interno' %}
+                            <span class="badge rounded-pill status-aguardando"><i class="bi bi-eye-slash"></i> Nota interna</span>
+                            {% elif entrada.tipo == 'resposta' %}
+                            <span class="badge rounded-pill badge-resposta">Resposta do solicitante</span>
+                            {% elif entrada.tipo == 'encerramento' %}
+                            <span class="badge rounded-pill badge-encerramento"><i class="bi bi-flag-fill"></i> Anotações de encerramento</span>
+                            {% else %}
+                            <span class="badge rounded-pill status-resolvido"><i class="bi bi-eye"></i> Atualização ao solicitante</span>
+                            {% endif %}
+                        </div>
+                        <div class="hd-msg-texto">{{ entrada.texto|linebreaks }}</div>
+                    </div>
+                </div>
+                {% endif %}
+                {% endfor %}
+
+                {# O relato do solicitante é o registro mais antigo: fecha o histórico, sem bloco separado. #}
+                <div class="hd-msg">
+                    <span class="hd-msg-avatar" aria-hidden="true">{{ chamado.solicitante.get_full_name|default:chamado.solicitante.username|iniciais }}</span>
+                    <div class="hd-msg-balao">
+                        <div class="hd-msg-meta d-flex flex-wrap justify-content-between gap-1">
+                            <span><strong>{{ chamado.solicitante.get_full_name|default:chamado.solicitante.username }}</strong> abriu o chamado &middot; {{ chamado.criado_em|date:'d/m/Y H:i' }}</span>
+                            <span class="badge rounded-pill badge-relato"><i class="bi bi-chat-left-text"></i> Relato do solicitante</span>
+                        </div>
+                        <div class="hd-msg-texto">{{ chamado.descricao|linebreaks }}</div>
+                        {# Para a equipe, o resumo da abertura (tipo, impacto, prioridade e por que subiu), quando houver. #}
+                        {% if pode_gerenciar and evento_abertura and 'prioridade' in evento_abertura.descricao %}
+                        <div class="hd-msg-rodape">{{ evento_abertura.descricao }}</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            {% if pode_editar %}
+            {# Compositor da equipe: atualização ao solicitante (pública) ou nota interna, cada uma com o seu botão. #}
+            <div class="hd-compositor" id="compositor">
+                <div class="hd-compositor-abas" role="tablist" aria-label="O que registrar">
+                    <button type="button" role="tab" class="active" aria-selected="true" data-aba="publico"><i class="bi bi-eye"></i> Atualização ao solicitante</button>
+                    <button type="button" role="tab" aria-selected="false" data-aba="interno"><i class="bi bi-eye-slash"></i> Nota interna</button>
+                </div>
+
+                <form method="post" action="{% url 'chamados:procedimento_add' chamado.pk %}" id="procedimentoForm">
+                    {% csrf_token %}
+                    {{ procedimento_form.tipo }}
+                    <label class="visually-hidden" for="{{ procedimento_form.texto.id_for_label }}">Texto do registro</label>
+                    {# A borda contorna só o texto; aviso de visibilidade e botão ficam numa linha abaixo. #}
+                    {{ procedimento_form.texto }}
+                    <div class="hd-compositor-rodape">
+                        <span class="hd-compositor-dica" id="compositorDica"><i class="bi bi-eye" aria-hidden="true"></i> O solicitante vai ver esta mensagem</span>
+                        <button type="submit" class="btn btn-primary hd-compositor-enviar" id="compositorEnviar">Enviar atualização</button>
+                    </div>
+                </form>
+            </div>
+            {% elif pode_responder %}
+            {# Solicitante: o técnico pediu uma informação — a resposta é escrita aqui. #}
+            <div class="hd-compositor hd-compositor-destaque">
+                <div class="fw-semibold text-primary mb-2"><i class="bi bi-chat-left-dots-fill"></i> O técnico precisa de uma resposta sua</div>
+                {% if pedido_tecnico %}
+                <blockquote class="hd-compositor-pedido">{{ pedido_tecnico.texto|truncatechars:280 }}</blockquote>
+                {% endif %}
+                <form method="post" action="{% url 'chamados:responder' chamado.pk %}">
+                    {% csrf_token %}
+                    <label class="visually-hidden" for="respostaTexto">Sua resposta</label>
+                    <textarea name="texto" id="respostaTexto" class="form-control" rows="3" required
+                              placeholder="Escreva a informação solicitada..."></textarea>
+                    <div class="hd-compositor-rodape">
+                        <span class="hd-compositor-dica">Ao responder, o chamado volta para atendimento</span>
+                        <button type="submit" class="btn btn-primary hd-compositor-enviar">Enviar resposta</button>
+                    </div>
+                </form>
+            </div>
+            {% endif %}
+
+            {% if pode_editar and chamado.setor %}
+            {# Recolhida por padrão (a maioria dos chamados não move equipamento); as pendentes ficam sempre à vista. #}
+            <div class="hd-chamado-secao">
+                <h2 class="h6 mb-0">
+                    <button type="button" class="hd-secao-alternar collapsed" data-bs-toggle="collapse" data-bs-target="#movimentacaoAtivo"
+                            aria-expanded="false" aria-controls="movimentacaoAtivo">
+                        <i class="bi bi-pc-display" aria-hidden="true"></i> Movimentar ativo
+                        {% if movimentacoes_pendentes %}<span class="badge rounded-pill status-andamento">{{ movimentacoes_pendentes|length }} pendente{{ movimentacoes_pendentes|length|pluralize }}</span>{% endif %}
+                        <i class="bi bi-chevron-down hd-secao-seta" aria-hidden="true"></i>
+                    </button>
+                </h2>
+                {% if movimentacoes_pendentes %}
+                <ul class="list-unstyled small mb-0 mt-2">
+                    {% for mov in movimentacoes_pendentes %}
+                    <li class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <span class="fw-semibold">{{ mov.ativo }}</span>
+                        <i class="bi bi-arrow-right text-muted-hd"></i>
+                        <span>{{ mov.destino_display }}</span>
+                        <span class="badge rounded-pill status-andamento">Pendente</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                <div class="form-text mt-1 mb-0">Pendentes são efetivadas automaticamente quando o chamado for fechado.</div>
+                {% endif %}
+
+                <div class="collapse" id="movimentacaoAtivo">
+                {# As regras de destino não ficam escritas na tela: a linha de feedback abaixo mostra, ao digitar, #}
+                {# o destino real (ou o motivo de não poder), vindo de chamados:verificar_ativo. #}
+                <form method="post" action="{% url 'chamados:movimentar_ativo' chamado.pk %}" class="row g-2 align-items-start pt-3"
+                      id="movimentarForm" data-verificar-url="{% url 'chamados:verificar_ativo' chamado.pk %}">
+                    {% csrf_token %}
+                    <div class="col-md-4">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text bg-transparent text-muted-hd border-end-0"><i class="bi bi-hash"></i></span>
+                            <input type="text" name="patrimonio" id="movimentarPatrimonio" class="form-control border-start-0 ps-0"
+                                   placeholder="Nº de patrimônio" aria-label="Nº de patrimônio" autocomplete="off" required>
+                        </div>
+                    </div>
+                    <div class="col-md-5">
+                        <div class="position-relative">
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control" id="movimentarFuncionarioBusca" autocomplete="off"
+                                       aria-label="Atribuir a funcionário de {{ chamado.setor }} (opcional)"
+                                       {% if funcionarios_atribuiveis %}placeholder="Funcionário de {{ chamado.setor }} (opcional)"{% else %}placeholder="Sem funcionário disponível" disabled aria-describedby="movimentarSemFuncionario"{% endif %}
+                                       data-autocomplete-input
+                                       data-autocomplete-hidden="movimentarFuncionario"
+                                       data-autocomplete-opcoes="movimentarFuncionarioOpcoes"
+                                       data-autocomplete-sugestoes="movimentarFuncionarioSugestoes">
+                                {% if chamado.solicitante in funcionarios_atribuiveis %}
+                                <button type="button" class="btn btn-outline-secondary" id="movimentarUsarSolicitante"
+                                        data-id="{{ chamado.solicitante.pk }}"
+                                        data-label="{{ chamado.solicitante.get_full_name|default:chamado.solicitante.username }} — {{ chamado.solicitante.matricula }}">Usar solicitante</button>
+                                {% endif %}
+                            </div>
+                            <div id="movimentarFuncionarioSugestoes" class="list-group position-absolute w-100 d-none" style="z-index: 1000; max-height: 220px; overflow-y: auto;"></div>
+                            <div id="movimentarFuncionarioOpcoes" class="d-none">
+                                {% for func in funcionarios_atribuiveis %}
+                                <span data-id="{{ func.pk }}" data-label="{{ func.get_full_name|default:func.username }} — {{ func.matricula }}"></span>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <input type="hidden" name="funcionario" id="movimentarFuncionario">
+                        {% if not funcionarios_atribuiveis %}
+                        {# O motivo fica junto do campo de destino: sem ninguém lotado, o ativo só pode ir para o setor. #}
+                        <div class="form-text" id="movimentarSemFuncionario">Nenhum usuário ativo está lotado em {{ chamado.setor }}; o ativo só pode ir para o setor.</div>
+                        {% endif %}
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-primary btn-sm w-100" id="movimentarBtn" disabled><i class="bi bi-check2-circle me-1"></i> Registrar movimentação</button>
+                    </div>
+                </form>
+                <div id="movimentarFeedback" class="mt-2 small text-muted-hd" role="status" aria-live="polite">
+                    <i class="bi bi-info-circle me-1"></i>Digite o patrimônio para ver o destino.
+                </div>
+                </div>
+            </div>
+            {% elif pode_gerenciar and chamado.encerrado and movimentacoes_efetivadas %}
+            <div class="hd-chamado-secao">
+                <h2 class="hd-lateral-rotulo mb-2"><i class="bi bi-pc-display"></i> Movimentações de ativo efetivadas</h2>
+                <ul class="list-unstyled mb-0">
+                    {% for mov in movimentacoes_efetivadas %}
+                    <li class="d-flex flex-wrap align-items-center gap-2{% if not forloop.last %} border-bottom pb-2 mb-2{% endif %}">
+                        <a href="{% url 'ativos:historico' mov.ativo.pk %}" class="fw-semibold">{{ mov.ativo }}</a>
+                        <span>{{ mov.origem_display }}</span>
+                        <i class="bi bi-arrow-right text-muted-hd"></i>
+                        <span>{{ mov.destino_display }}</span>
+                        <span class="small text-muted-hd ms-auto">{{ mov.efetivada_em|date:'d/m/Y H:i' }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+        </div>
+
+        {# ---------------------------------------------------------------- lateral #}
+        {# No celular vem antes da conversa: estado do SLA e dados primeiro. #}
+        <aside class="col-lg-4 hd-chamado-lateral order-first order-lg-last">
+            <div class="hd-lateral-secao">
+            {% if chamado.sla_concluido %}
+                {% if chamado.fechado_no_prazo %}
+                <div class="hd-sla-caixa sla-caixa-ok">
+                    <div class="hd-sla-caixa-titulo"><i class="bi bi-check-circle-fill"></i> Dentro do SLA</div>
+                    <div class="hd-sla-caixa-sub">Prazo: {{ chamado.prazo_sla|date:'d/m/Y \à\s H:i' }}</div>
+                </div>
+                {% elif chamado.fechado_no_prazo is False %}
+                <div class="hd-sla-caixa sla-caixa-critico">
+                    <div class="hd-sla-caixa-titulo"><i class="bi bi-x-circle-fill"></i> SLA violado</div>
+                    {% if chamado.sla_excedido_por %}<div class="hd-sla-caixa-sub">Fechado {{ chamado.sla_excedido_por|duracao }} depois do prazo.</div>{% endif %}
+                    <div class="hd-sla-caixa-sub">Prazo: {{ chamado.prazo_sla|date:'d/m/Y \à\s H:i' }}</div>
+                    {% include 'chamados/_sla_fornecedor.html' %}
+                </div>
+                {% else %}
+                <div class="hd-sla-caixa sla-caixa-pausado">
+                    <div class="hd-sla-caixa-titulo">SLA não registrado</div>
+                    <div class="hd-sla-caixa-sub">Prazo: {{ chamado.prazo_sla|date:'d/m/Y \à\s H:i' }}</div>
+                </div>
+                {% endif %}
+            {% elif chamado.sla_pausado %}
+            <div class="hd-sla-caixa sla-caixa-pausado">
+                <div class="hd-sla-caixa-titulo"><i class="bi bi-pause-fill"></i> SLA pausado</div>
+                {# Pausado não tem prazo fixo: ele é estendido pelo tempo parado ao retomar. #}
+                <div class="hd-sla-caixa-sub">Aguardando o solicitante{% if chamado.sla_estourado %} &middot; <span class="text-danger" title="O prazo estourou antes da pausa">já estava estourado</span>{% endif %}</div>
+            </div>
+            {% elif chamado.sla_estourado %}
+            <div class="hd-sla-caixa sla-caixa-critico">
+                <div class="hd-sla-caixa-titulo"><i class="bi bi-exclamation-triangle-fill"></i> SLA vencido há {{ chamado|sla_distancia_extenso }}</div>
+                <div class="hd-sla-caixa-sub">Prazo: {{ chamado.prazo_sla|date:'d/m/Y \à\s H:i' }}</div>
+                {% include 'chamados/_sla_fornecedor.html' %}
+            </div>
+            {% elif chamado.prazo_sla %}
+            <div class="hd-sla-caixa sla-caixa-{{ chamado.sla_cor }}">
+                <div class="hd-sla-caixa-titulo">Vence em {{ chamado|sla_distancia_extenso }}</div>
+                <div class="hd-sla-caixa-sub">Prazo: {{ chamado.prazo_sla|date:'d/m/Y \à\s H:i' }}</div>
+                <div class="sla-bar-track mt-2">
+                    <div class="sla-bar-fill sla-{{ chamado.sla_cor }}" style="width: {{ chamado.sla_percentual }}%"></div>
+                </div>
+            </div>
+            {% endif %}
+            </div>
+
+            {% if pode_gerenciar %}
+            {# O solicitante não precisa ver os próprios dados: só a equipe vê esta seção. #}
+            <div class="hd-lateral-secao">
+                <h2 class="hd-lateral-rotulo">Solicitante</h2>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="hd-msg-avatar" aria-hidden="true">{{ chamado.solicitante.get_full_name|default:chamado.solicitante.username|iniciais }}</span>
+                    <div class="min-w-0 text-break">
+                        <div class="fw-semibold">{{ chamado.solicitante.get_full_name|default:chamado.solicitante.username }}</div>
+                        <div class="small">
+                            {% if chamado.solicitante.vip %}<span class="hd-vip-texto" title="Solicitante VIP — SLA reduzido"><i class="bi bi-star-fill"></i> VIP</span> &middot; {% endif %}<span class="text-muted-hd">{{ chamado.setor|default:'Setor não informado' }}</span>
+                            {# Critério interno de priorização: só a equipe vê. #}
+                            {% if chamado.setor.critico %}<span class="badge rounded-pill prioridade-critica" title="Chamados deste setor sobem um nível de prioridade"><i class="bi bi-exclamation-triangle-fill"></i> Setor crítico</span>{% endif %}
+                        </div>
+                        {% if chamado.solicitante.email %}<div class="small text-muted-hd"><i class="bi bi-envelope"></i> {{ chamado.solicitante.email }}</div>{% endif %}
+                        {% if chamado.solicitante.telefone %}<div class="small text-muted-hd"><i class="bi bi-telephone"></i> {{ chamado.solicitante.telefone }}</div>{% endif %}
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
+            <div class="hd-lateral-secao">
+                <dl class="hd-lateral-dados mb-0">
+                    <div class="hd-lateral-dado-largo">
+                        <dt>Categoria</dt>
+                        <dd>{{ chamado.categoria|default:'-' }}{% if chamado.subcategoria %} &rsaquo; {{ chamado.subcategoria.nome }}{% endif %}</dd>
+                    </div>
+                    {# Setor e técnico ficam no cabeçalho (título e estado do atendimento). #}
+                    <div>
+                        <dt>Aberto em</dt>
+                        <dd>{{ chamado.criado_em|date:'d/m/Y H:i' }}</dd>
+                    </div>
+                    {% if chamado.fechado_em %}
+                    <div>
+                        <dt>Fechado em</dt>
+                        <dd>{{ chamado.fechado_em|date:'d/m/Y H:i' }}</dd>
                     </div>
                     {% endif %}
-                </dd>
-            </dl>
-        </div>
+                    {% if chamado.tempo_resolucao %}
+                    <div class="hd-lateral-dado-largo">
+                        <dt>Tempo de resolução</dt>
+                        <dd class="fw-semibold">{{ chamado.tempo_resolucao|duracao }}</dd>
+                    </div>
+                    {% endif %}
+                </dl>
+
+                {% if pode_editar %}
+                {# Ações secundárias logo abaixo dos dados (o destaque fica com "Encerrar chamado", no cabeçalho). #}
+                <div class="hd-acoes-lateral">
+                    {% if chamado.em_espera %}
+                    <form method="post" action="{% url 'chamados:retomar' chamado.pk %}" class="m-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-outline-secondary hd-acao-lateral"><i class="bi bi-play-circle" aria-hidden="true"></i> Retomar atendimento</button>
+                    </form>
+                    {% else %}
+                    <div class="dropdown">
+                        <button type="button" class="btn btn-outline-secondary hd-acao-lateral" id="colocarEmEspera"
+                                data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="menu">
+                            <i class="bi bi-pause-circle" aria-hidden="true"></i> Colocar em espera
+                            <i class="bi bi-chevron-down hd-acao-seta" aria-hidden="true"></i>
+                        </button>
+                        {# Menu do Bootstrap: setas navegam entre as opções, Esc fecha e devolve o foco ao botão. #}
+                        <ul class="dropdown-menu" aria-labelledby="colocarEmEspera">
+                            <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#aguardarModal">
+                                <i class="bi bi-person" aria-hidden="true"></i> Aguardar solicitante
+                            </button></li>
+                            <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#fornecedorModal">
+                                <i class="bi bi-truck" aria-hidden="true"></i> Aguardar fornecedor
+                            </button></li>
+                        </ul>
+                    </div>
+                    {% endif %}
+                    <button type="button" class="btn btn-outline-secondary hd-acao-lateral" data-bs-toggle="modal" data-bs-target="#reatribuirModal">
+                        <i class="bi bi-arrow-left-right" aria-hidden="true"></i> {% if chamado.atendente %}Reatribuir chamado{% else %}Atribuir a um técnico{% endif %}
+                    </button>
+                </div>
+                {% endif %}
+            </div>
+        </aside>
     </div>
 </div>
-
-<div class="hd-card mb-4">
-    <h2 class="h6 text-uppercase text-muted-hd mb-2">Descrição</h2>
-    <p class="mb-0">{{ chamado.descricao|linebreaks }}</p>
-</div>
-
-{% if solicitacao_usuario %}
-{# Pedido de novo usuário: dados informados pelo gestor e o link de ativação para repassar. #}
-<div class="hd-card mb-4 border border-2 border-success-subtle">
-    <h2 class="h6 text-uppercase text-muted-hd mb-3"><i class="bi bi-person-plus"></i> Novo usuário</h2>
-    <div class="row g-2 small mb-3">
-        <div class="col-sm-6"><span class="text-muted-hd">Funcionário:</span> {{ solicitacao_usuario.nome_completo }}</div>
-        <div class="col-sm-6"><span class="text-muted-hd">E-mail:</span> {{ solicitacao_usuario.email }}</div>
-        <div class="col-sm-6"><span class="text-muted-hd">Setor:</span> {{ solicitacao_usuario.setor|default:'—' }}</div>
-        <div class="col-sm-6"><span class="text-muted-hd">Telefone:</span> {{ solicitacao_usuario.telefone|default:'—' }}</div>
-    </div>
-
-    {% if not solicitacao_usuario.usuario %}
-        {% if pode_editar %}
-        <a href="{% url 'usuarios:cadastrar' %}?chamado={{ chamado.pk }}" class="btn btn-success"><i class="bi bi-person-plus"></i> Criar usuário a partir deste chamado</a>
-        {% elif not pode_gerenciar %}
-        <p class="mb-0 text-muted-hd"><i class="bi bi-hourglass-split"></i> A TI vai criar o acesso. Quando estiver pronto, o link de ativação aparece aqui.</p>
-        {% endif %}
-    {% elif solicitacao_usuario.ativado_em %}
-        <p class="mb-0 text-success"><i class="bi bi-check-circle-fill"></i> Conta ativada em {{ solicitacao_usuario.ativado_em|date:'d/m/Y H:i' }} — login <strong>{{ solicitacao_usuario.usuario.username }}</strong>.</p>
-    {% elif link_ativacao %}
-        <label class="form-label small mb-1" for="linkAtivacao">Link de ativação de <strong>{{ solicitacao_usuario.first_name }}</strong> (login <strong>{{ solicitacao_usuario.usuario.username }}</strong>)</label>
-        <div class="input-group mb-2">
-            <input type="text" class="form-control" id="linkAtivacao" value="{{ link_ativacao }}" readonly>
-            <button type="button" class="btn btn-outline-primary" id="copiarLinkAtivacao"><i class="bi bi-clipboard"></i> Copiar</button>
-        </div>
-        <p class="small text-muted-hd mb-0">
-            Envie ao funcionário: ao abrir, ele cria a própria senha. Uso único, válido até
-            <strong>{{ solicitacao_usuario.link_valido_ate|date:'d/m/Y H:i' }}</strong>.
-        </p>
-    {% else %}
-        <p class="mb-2 text-danger"><i class="bi bi-exclamation-triangle-fill"></i> O link de ativação expirou em {{ solicitacao_usuario.link_valido_ate|date:'d/m/Y H:i' }} sem ser usado.</p>
-        {% if pode_editar %}
-        <form method="post" action="{% url 'chamados:novo_link_ativacao' chamado.pk %}" class="m-0">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-outline-success btn-sm"><i class="bi bi-arrow-repeat"></i> Gerar novo link</button>
-        </form>
-        {% elif not pode_gerenciar %}
-        <p class="small text-muted-hd mb-0">Responda no chamado pedindo um novo link à TI.</p>
-        {% endif %}
-    {% endif %}
-</div>
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-    var botao = document.getElementById('copiarLinkAtivacao');
-    var campo = document.getElementById('linkAtivacao');
-    if (!botao || !campo) return;
-    botao.addEventListener('click', function () {
-        campo.select();
-        var feito = function () { botao.innerHTML = '<i class="bi bi-check2"></i> Copiado'; setTimeout(function () { botao.innerHTML = '<i class="bi bi-clipboard"></i> Copiar'; }, 2000); };
-        if (navigator.clipboard) { navigator.clipboard.writeText(campo.value).then(feito, function () { document.execCommand('copy'); feito(); }); }
-        else { document.execCommand('copy'); feito(); }
-    });
-});
-</script>
-{% endif %}
-
-{% if pode_responder %}
-<div class="hd-card mb-4 border border-2 border-primary">
-    <h2 class="h6 text-uppercase text-primary mb-2"><i class="bi bi-chat-left-dots-fill"></i> O técnico precisa de uma resposta sua</h2>
-    {% if pedido_tecnico %}
-    <div class="small text-muted-hd mb-1">{{ pedido_tecnico.autor }} &middot; {{ pedido_tecnico.criado_em|date:'d/m/Y H:i' }}</div>
-    <div class="mb-3">{{ pedido_tecnico.texto|linebreaks }}</div>
-    {% endif %}
-    <form method="post" action="{% url 'chamados:responder' chamado.pk %}">
-        {% csrf_token %}
-        <label class="form-label" for="respostaTexto">Sua resposta</label>
-        <textarea name="texto" id="respostaTexto" class="form-control mb-3" rows="3" required
-                  placeholder="Escreva a informação solicitada..."></textarea>
-        <button type="submit" class="btn btn-primary"><i class="bi bi-send"></i> Enviar resposta</button>
-        <div class="form-text mt-2">Ao responder, o chamado volta para atendimento.</div>
-    </form>
-</div>
-{% endif %}
 
 {% if pode_avaliar %}
-<div class="hd-card mb-4 border border-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <div>
-        <div class="fw-semibold"><i class="bi bi-star-fill text-warning"></i> Como foi o atendimento?</div>
-        <div class="small text-muted-hd">Sua avaliação ajuda a melhorar o suporte. Leva poucos segundos.</div>
-    </div>
-    <button type="button" class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#avaliacaoModal">Avaliar atendimento</button>
-</div>
-
 <div class="modal fade" id="avaliacaoModal" tabindex="-1" aria-labelledby="avaliacaoTitulo" aria-hidden="true"
      {% if abrir_avaliacao %}data-abrir="1"{% endif %}>
     <div class="modal-dialog modal-dialog-centered">
@@ -245,185 +582,6 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 {% endif %}
 
-{% if pode_reabrir %}
-<div class="hd-card mb-4 border border-2 border-danger-subtle">
-    <h2 class="h6 text-uppercase text-muted-hd mb-2"><i class="bi bi-arrow-counterclockwise"></i> O problema continua?</h2>
-    <p class="mb-3">Se o problema não foi resolvido, você pode reabrir este chamado até <strong>{{ chamado.prazo_reabertura|date:'d/m/Y H:i' }}</strong>.</p>
-    <div class="d-flex flex-wrap gap-2">
-        <button type="button" class="btn btn-outline-danger" data-bs-toggle="collapse" data-bs-target="#reabrirChamado"
-                aria-expanded="false" aria-controls="reabrirChamado">
-            <i class="bi bi-arrow-counterclockwise"></i> Não foi resolvido
-        </button>
-    </div>
-    <div class="collapse mt-3" id="reabrirChamado">
-        <form method="post" action="{% url 'chamados:reabrir' chamado.pk %}">
-            {% csrf_token %}
-            <label class="form-label" for="reabrirTexto">O que ainda não foi resolvido?</label>
-            <textarea name="texto" id="reabrirTexto" class="form-control mb-2" rows="3" required
-                      placeholder="Descreva o que continua acontecendo..."></textarea>
-            <button type="submit" class="btn btn-danger"><i class="bi bi-arrow-counterclockwise"></i> Reabrir chamado</button>
-            <div class="form-text mt-2">O chamado volta para o técnico continuar o atendimento.</div>
-        </form>
-    </div>
-</div>
-{% endif %}
-
-<div class="hd-card mb-4">
-    <h2 class="h6 text-uppercase text-muted-hd mb-3">Linha do tempo</h2>
-    <ul class="hd-timeline">
-        {% for tipo_item, entrada in linha_do_tempo %}
-        {% if tipo_item == 'evento' %}
-        <li class="hd-timeline-item hd-timeline-evento">
-            <div class="hd-timeline-marker marker-evento"><i class="bi {{ entrada.icone }}"></i></div>
-            <div class="hd-timeline-content small">
-                <span class="fw-semibold">{{ entrada.autor_display }}</span>
-                {{ entrada.descricao|lower|slice:":1" }}{{ entrada.descricao|slice:"1:" }}
-                {% if not entrada.publico %}<span class="badge rounded-pill status-aguardando ms-1" title="Visível só para a equipe">interno</span>{% endif %}
-                <span class="text-muted-hd ms-1">&middot; {{ entrada.criado_em|date:'d/m/Y H:i' }}</span>
-            </div>
-        </li>
-        {% else %}
-        <li class="hd-timeline-item">
-            <div class="hd-timeline-marker marker-{{ entrada.tipo }}">
-                {% if entrada.tipo == 'interno' %}<i class="bi bi-eye-slash"></i>{% elif entrada.tipo == 'resposta' %}<i class="bi bi-reply-fill"></i>{% elif entrada.tipo == 'encerramento' %}<i class="bi bi-flag-fill"></i>{% else %}<i class="bi bi-check2-circle"></i>{% endif %}
-            </div>
-            <div class="hd-timeline-content">
-                <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
-                    {% if entrada.tipo == 'interno' %}
-                    <span class="badge rounded-pill status-aguardando">Nota interna</span>
-                    {% elif entrada.tipo == 'resposta' %}
-                    <span class="badge rounded-pill badge-resposta">Resposta do solicitante</span>
-                    {% elif entrada.tipo == 'encerramento' %}
-                    <span class="badge rounded-pill badge-encerramento"><i class="bi bi-flag-fill"></i> Anotações de encerramento</span>
-                    {% else %}
-                    <span class="badge rounded-pill status-resolvido">Procedimento</span>
-                    {% endif %}
-                    <span class="small text-muted-hd">{{ entrada.autor }} &middot; {{ entrada.criado_em|date:'d/m/Y H:i' }}</span>
-                </div>
-                <div>{{ entrada.texto|linebreaks }}</div>
-            </div>
-        </li>
-        {% endif %}
-        {% empty %}
-        <li class="text-muted-hd">Nenhum registro ainda.</li>
-        {% endfor %}
-    </ul>
-
-    {% if pode_editar %}
-    <div class="d-flex flex-column flex-md-row gap-3 align-items-md-end border-top pt-3">
-        <form method="post" action="{% url 'chamados:procedimento_add' chamado.pk %}" class="flex-grow-1" id="procedimentoForm">
-            {% csrf_token %}
-            <div class="btn-group mb-2" role="group">
-                <button type="button" class="btn btn-outline-primary btn-sm active" data-tipo-btn data-value="publico">
-                    <i class="bi bi-check2-circle"></i> Procedimento
-                </button>
-                <button type="button" class="btn btn-outline-secondary btn-sm" data-tipo-btn data-value="interno">
-                    <i class="bi bi-eye-slash"></i> Nota interna
-                </button>
-            </div>
-            <div class="form-text mb-2">Procedimento fica visível para o solicitante; nota interna é restrita à equipe técnica.</div>
-            {{ procedimento_form.tipo }}
-            {{ procedimento_form.texto }}
-            <div class="d-flex gap-2 mt-2">
-                <button type="submit" class="btn btn-primary"><i class="bi bi-send"></i> Registrar</button>
-            </div>
-        </form>
-    </div>
-    {% endif %}
-</div>
-
-{% if pode_editar and chamado.setor %}
-<div class="hd-card mb-4">
-    <h2 class="h6 text-uppercase text-muted-hd mb-3"><i class="bi bi-arrow-left-right"></i> Movimentação de ativo</h2>
-
-    {% if movimentacoes_pendentes %}
-    <ul class="list-unstyled mb-3">
-        {% for mov in movimentacoes_pendentes %}
-        <li class="d-flex flex-wrap align-items-center gap-2{% if not forloop.last %} border-bottom pb-2 mb-2{% endif %}">
-            <i class="bi bi-pc-display"></i>
-            <span class="fw-semibold">{{ mov.ativo }}</span>
-            <i class="bi bi-arrow-right text-muted-hd"></i>
-            <span>{{ mov.destino_display }}</span>
-            <span class="badge rounded-pill status-andamento ms-auto">Pendente</span>
-        </li>
-        {% endfor %}
-    </ul>
-    <div class="form-text mb-3">Efetivada automaticamente quando o chamado for fechado.</div>
-    {% endif %}
-
-    {# As regras de destino não ficam escritas na tela: a linha de feedback abaixo mostra, ao digitar, #}
-    {# o destino real (ou o motivo de não poder), vindo de chamados:verificar_ativo. #}
-    <form method="post" action="{% url 'chamados:movimentar_ativo' chamado.pk %}" class="row g-2 align-items-center"
-          id="movimentarForm" data-verificar-url="{% url 'chamados:verificar_ativo' chamado.pk %}">
-        {% csrf_token %}
-        <div class="col-md-4">
-            <div class="input-group input-group-sm">
-                <span class="input-group-text bg-transparent text-muted-hd border-end-0"><i class="bi bi-hash"></i></span>
-                <input type="text" name="patrimonio" id="movimentarPatrimonio" class="form-control border-start-0 ps-0"
-                       placeholder="Nº de patrimônio" aria-label="Nº de patrimônio" autocomplete="off" required>
-            </div>
-        </div>
-        <div class="col-md-5">
-            <div class="position-relative">
-                <div class="input-group input-group-sm">
-                    <input type="text" class="form-control" id="movimentarFuncionarioBusca" autocomplete="off"
-                           aria-label="Atribuir a funcionário de {{ chamado.setor }} (opcional)"
-                           {% if funcionarios_atribuiveis %}placeholder="Funcionário de {{ chamado.setor }} (opcional)"{% else %}placeholder="Nenhum usuário ativo lotado em {{ chamado.setor }}" disabled{% endif %}
-                           data-autocomplete-input
-                           data-autocomplete-hidden="movimentarFuncionario"
-                           data-autocomplete-opcoes="movimentarFuncionarioOpcoes"
-                           data-autocomplete-sugestoes="movimentarFuncionarioSugestoes">
-                    {% if chamado.solicitante in funcionarios_atribuiveis %}
-                    <button type="button" class="btn btn-outline-secondary" id="movimentarUsarSolicitante"
-                            data-id="{{ chamado.solicitante.pk }}"
-                            data-label="{{ chamado.solicitante.get_full_name|default:chamado.solicitante.username }} — {{ chamado.solicitante.matricula }}">Usar solicitante</button>
-                    {% endif %}
-                </div>
-                <div id="movimentarFuncionarioSugestoes" class="list-group position-absolute w-100 d-none" style="z-index: 1000; max-height: 220px; overflow-y: auto;"></div>
-                <div id="movimentarFuncionarioOpcoes" class="d-none">
-                    {% for func in funcionarios_atribuiveis %}
-                    <span data-id="{{ func.pk }}" data-label="{{ func.get_full_name|default:func.username }} — {{ func.matricula }}"></span>
-                    {% endfor %}
-                </div>
-            </div>
-            <input type="hidden" name="funcionario" id="movimentarFuncionario">
-        </div>
-        <div class="col-md-3">
-            <button type="submit" class="btn btn-primary btn-sm w-100" id="movimentarBtn" disabled><i class="bi bi-check2-circle me-1"></i> Registrar</button>
-        </div>
-    </form>
-    <div id="movimentarFeedback" class="mt-2 small text-muted-hd" role="status" aria-live="polite">
-        <i class="bi bi-info-circle me-1"></i>Digite o patrimônio para ver o destino.
-    </div>
-</div>
-{% endif %}
-
-{% if pode_gerenciar and chamado.encerrado and movimentacoes_efetivadas %}
-<div class="hd-card mb-4">
-    <h2 class="h6 text-uppercase text-muted-hd mb-3"><i class="bi bi-arrow-left-right"></i> Movimentações de ativo efetivadas</h2>
-    <ul class="list-unstyled mb-0">
-        {% for mov in movimentacoes_efetivadas %}
-        <li class="d-flex flex-wrap align-items-center gap-2{% if not forloop.last %} border-bottom pb-2 mb-2{% endif %}">
-            <i class="bi bi-pc-display"></i>
-            <a href="{% url 'ativos:historico' mov.ativo.pk %}" class="fw-semibold">{{ mov.ativo }}</a>
-            <span>{{ mov.origem_display }}</span>
-            <i class="bi bi-arrow-right text-muted-hd"></i>
-            <span>{{ mov.destino_display }}</span>
-            <span class="small text-muted-hd ms-auto">{{ mov.efetivada_em|date:'d/m/Y H:i' }}</span>
-        </li>
-        {% endfor %}
-    </ul>
-</div>
-{% endif %}
-
-{% if pode_editar %}
-<div class="mb-4 text-center">
-    <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#encerrarModal">
-        <i class="bi bi-check-circle-fill"></i> Encerrar chamado
-    </button>
-</div>
-{% endif %}
-
 {% if pode_editar %}
 <div class="modal fade" id="aguardarModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -438,11 +596,57 @@ document.addEventListener('DOMContentLoaded', function () {
                     <label class="form-label" for="aguardarTexto">O que o solicitante precisa informar ou fazer?</label>
                     <textarea name="texto" id="aguardarTexto" class="form-control" rows="4" required
                               placeholder="Ex.: Pode enviar um print da mensagem de erro?"></textarea>
-                    <div class="form-text">Fica visível para o solicitante como procedimento. O SLA fica pausado até ele responder ou você retomar o atendimento.</div>
+                    <div class="form-text">Fica visível para o solicitante como atualização.</div>
+                    <div class="hd-aviso-sla mt-3">
+                        <i class="bi bi-pause-circle" aria-hidden="true"></i>
+                        <div>
+                            <strong>O SLA fica pausado</strong> enquanto o chamado aguarda o solicitante. Volta a contar quando ele
+                            responder ou o atendimento for retomado, e o prazo é estendido pelo tempo parado.
+                            {% if chamado.sla_estourado %}<br>O prazo já venceu: a pausa não apaga o vencimento, que continua registrado no histórico.{% endif %}
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
                     <button type="submit" class="btn btn-primary"><i class="bi bi-pause-circle"></i> Aguardar solicitante</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{# Aguardar fornecedor: fornecedor e motivo obrigatórios, protocolo opcional. O SLA não pausa. #}
+<div class="modal fade" id="fornecedorModal" tabindex="-1" aria-labelledby="fornecedorModalTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="post" action="{% url 'chamados:aguardar_fornecedor' chamado.pk %}">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h2 class="modal-title h5" id="fornecedorModalTitulo"><i class="bi bi-truck"></i> Aguardar fornecedor</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body">
+                    <label class="form-label" for="fornecedorNome">Fornecedor</label>
+                    <input type="text" name="fornecedor" id="fornecedorNome" class="form-control mb-3" maxlength="100" required
+                           placeholder="Ex.: operadora de internet, fabricante, assistência técnica">
+                    <label class="form-label" for="fornecedorMotivo">Motivo da espera</label>
+                    <textarea name="motivo" id="fornecedorMotivo" class="form-control mb-3" rows="3" required
+                              placeholder="Ex.: link fora do ar, chamado aberto na operadora"></textarea>
+                    <label class="form-label" for="fornecedorProtocolo">Protocolo externo <span class="text-muted-hd small">(opcional)</span></label>
+                    <input type="text" name="protocolo" id="fornecedorProtocolo" class="form-control" maxlength="60"
+                           placeholder="Número do chamado no fornecedor">
+                    <div class="hd-aviso-sla hd-aviso-sla-corre mt-3">
+                        <i class="bi bi-stopwatch" aria-hidden="true"></i>
+                        <div>
+                            <strong>O SLA continua contando.</strong> Só a espera pelo solicitante pausa o prazo; o fornecedor faz
+                            parte do atendimento da TI.
+                            {% if chamado.sla_estourado %}<br>O prazo já venceu e o vencimento continua registrado no histórico.{% elif chamado.prazo_sla %}<br>Prazo atual: {{ chamado.prazo_sla|date:'d/m/Y \à\s H:i' }} (vence em {{ chamado|sla_distancia_extenso }}).{% endif %}
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-truck"></i> Aguardar fornecedor</button>
                 </div>
             </form>
         </div>
@@ -455,21 +659,27 @@ document.addEventListener('DOMContentLoaded', function () {
             <form method="post" action="{% url 'chamados:reatribuir' chamado.pk %}">
                 {% csrf_token %}
                 <div class="modal-header">
-                    <h2 class="modal-title h5"><i class="bi bi-arrow-left-right"></i> Reatribuir chamado</h2>
+                    <h2 class="modal-title h5"><i class="bi bi-arrow-left-right"></i> {% if chamado.atendente %}Reatribuir chamado{% else %}Atribuir a um técnico{% endif %}</h2>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
                 </div>
                 <div class="modal-body">
-                    <label class="form-label" for="reatribuirAtendente">Novo técnico responsável</label>
+                    <p class="mb-3">
+                        <span class="text-muted-hd">Responsável atual:</span>
+                        {% if chamado.atendente %}<strong>{{ chamado.atendente.get_full_name|default:chamado.atendente.username }}</strong>{% else %}<strong>Sem técnico atribuído</strong>{% endif %}
+                    </p>
+                    <label class="form-label" for="reatribuirAtendente">{% if chamado.atendente %}Novo técnico responsável{% else %}Técnico responsável{% endif %}</label>
                     <select name="atendente" id="reatribuirAtendente" class="form-select hd-select-placeholder" required>
-                        <option value="" disabled hidden{% if not chamado.atendente_id %} selected{% endif %}>Selecione um técnico</option>
+                        <option value="" disabled hidden selected>Selecione um técnico</option>
                         {% for tecnico in tecnicos %}
-                        <option value="{{ tecnico.pk }}" {% if chamado.atendente_id == tecnico.pk %}selected{% endif %}>{{ tecnico.get_full_name|default:tecnico.username }}</option>
+                        {% if tecnico.pk != chamado.atendente_id %}
+                        <option value="{{ tecnico.pk }}">{{ tecnico.get_full_name|default:tecnico.username }}{% if tecnico.pk == user.pk %} (você){% endif %}</option>
+                        {% endif %}
                         {% endfor %}
                     </select>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-circle"></i> Reatribuir</button>
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-circle"></i> {% if chamado.atendente %}Reatribuir{% else %}Atribuir{% endif %}</button>
                 </div>
             </form>
         </div>
@@ -603,6 +813,47 @@ document.addEventListener('DOMContentLoaded', function () {
 
     form.addEventListener('submit', function (evento) {
         if (botao.disabled) evento.preventDefault();
+    });
+});
+
+// Abas do compositor: "Atualização ao solicitante" e "Nota interna" escrevem no mesmo formulário; cada
+// uma muda o tipo, a dica de visibilidade, o botão (texto e cor) e o destaque visual.
+document.addEventListener('DOMContentLoaded', function () {
+    var compositor = document.getElementById('compositor');
+    if (!compositor) return;
+    var form = document.getElementById('procedimentoForm');
+    var tipo = form.querySelector('input[name="tipo"]');
+    var texto = form.querySelector('textarea');
+    var dica = document.getElementById('compositorDica');
+    var enviar = document.getElementById('compositorEnviar');
+    var config = {
+        publico: {
+            placeholder: 'Escreva o que foi feito ou o que o solicitante precisa saber...',
+            dica: '<i class="bi bi-eye" aria-hidden="true"></i> O solicitante vai ver esta mensagem',
+            botao: 'Enviar atualização', classe: 'btn-primary'
+        },
+        interno: {
+            placeholder: 'Anotação para a equipe técnica...',
+            dica: '<i class="bi bi-eye-slash" aria-hidden="true"></i> Visível apenas à equipe de TI',
+            botao: 'Salvar nota interna', classe: 'btn-warning'
+        }
+    };
+    compositor.querySelectorAll('[data-aba]').forEach(function (aba) {
+        aba.addEventListener('click', function () {
+            compositor.querySelectorAll('[data-aba]').forEach(function (a) {
+                a.classList.toggle('active', a === aba);
+                a.setAttribute('aria-selected', a === aba ? 'true' : 'false');
+            });
+            var escolha = aba.dataset.aba;
+            compositor.classList.toggle('hd-compositor-interno', escolha === 'interno');
+            tipo.value = escolha;
+            texto.placeholder = config[escolha].placeholder;
+            dica.innerHTML = config[escolha].dica;
+            enviar.textContent = config[escolha].botao;
+            enviar.classList.remove('btn-primary', 'btn-warning');
+            enviar.classList.add(config[escolha].classe);
+            texto.focus();
+        });
     });
 });
 

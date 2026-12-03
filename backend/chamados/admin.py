@@ -42,8 +42,8 @@ class SLAPrioridadeAdmin(admin.ModelAdmin):
 
 @admin.register(Chamado)
 class ChamadoAdmin(admin.ModelAdmin):
-    list_display = ('codigo', 'titulo', 'categoria', 'subcategoria', 'status', 'prioridade', 'solicitante', 'atendente', 'criado_em')
-    list_filter = ('status', 'prioridade', 'categoria')
+    list_display = ('codigo', 'titulo', 'categoria', 'subcategoria', 'status', 'prioridade', 'impacto', 'solicitante', 'atendente', 'criado_em')
+    list_filter = ('status', 'prioridade', 'impacto', 'categoria')
     search_fields = ('codigo', 'titulo', 'descricao')
     readonly_fields = ('prioridade',)  # deriva sempre da subcategoria, ver Chamado.save()
     inlines = [EventoChamadoInline, ProcedimentoEntryInline]

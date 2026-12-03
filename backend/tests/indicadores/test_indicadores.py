@@ -59,6 +59,15 @@ class VisaoExecutivaTests(CenarioIndicadores):
     def test_nivel_de_servico(self):
         self.assertEqual(visao_executiva(self.filtros())['nivel_servico'], 75.0)  # 3 de 4 no prazo
 
+    def test_violacoes_aguardando_fornecedor_sao_separadas_sem_mudar_o_nivel_de_servico(self):
+        dados = visao_executiva(self.filtros())
+        self.assertEqual((dados['violacoes_sla'], dados['violacoes_fornecedor']), (1, 0))
+
+        Chamado.objects.filter(fechado_no_prazo=False).update(sla_vencido_fornecedor='Operadora X')
+        dados = visao_executiva(self.filtros())
+        self.assertEqual((dados['violacoes_sla'], dados['violacoes_fornecedor']), (1, 1))
+        self.assertEqual(dados['nivel_servico'], 75.0)  # o SLA não pausa: continua violado
+
     def test_taxa_de_reabertura(self):
         self.assertEqual(visao_executiva(self.filtros())['reabertura'], 25.0)  # 1 de 4
 

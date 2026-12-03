@@ -12,6 +12,8 @@ Definições:
 - Resolução no primeiro contato: fechado sem reabertura e sem pedir informação ao solicitante.
 - Taxa de reabertura: fechados que já foram reabertos ao menos uma vez / fechados.
 - Nível de serviço: fechados dentro do prazo de SLA / fechados com prazo medido.
+- Violações aguardando fornecedor: fechados fora do prazo cujo prazo venceu enquanto o chamado
+  aguardava um fornecedor (o SLA não pausa nessa espera; o número só explica parte das violações).
 - CSAT: avaliações 4 ou 5 / avaliações (nota de 1 a 5 dada pelo solicitante após o fechamento).
   Classificação das notas (Chamado.CLASSIFICACAO_AVALIACAO): 5 muito satisfeito, 4 satisfeito,
   3 neutro, 2 insatisfeito, 1 muito insatisfeito; grupos: satisfeitos (4-5), neutros (3),
@@ -117,6 +119,7 @@ def visao_executiva(f):
 
     medidos_sla = fechados.filter(fechado_no_prazo__isnull=False)
     total_medidos = medidos_sla.count()
+    violados = medidos_sla.filter(fechado_no_prazo=False)
     avaliados = fechados.filter(avaliacao__isnull=False)
     total_avaliados = avaliados.count()
 
@@ -132,7 +135,9 @@ def visao_executiva(f):
         'reabertura': _percentual(fechados.filter(reaberturas__gt=0).count(), total_fechados),
         'nivel_servico': _percentual(medidos_sla.filter(fechado_no_prazo=True).count(), total_medidos),
         'nivel_servico_base': total_medidos,
-        'csat': _percentual(avaliados.filter(avaliacao__gte=4).count(), total_avaliados),
+        'violacoes_sla': violados.count(),
+        'violacoes_fornecedor': violados.exclude(sla_vencido_fornecedor='').count(),
+        'csat':_percentual(avaliados.filter(avaliacao__gte=4).count(), total_avaliados),
         'csat_media': avaliados.aggregate(media=Avg('avaliacao'))['media'],
         'csat_base': total_avaliados,
         **_satisfacao(avaliados, total_avaliados),

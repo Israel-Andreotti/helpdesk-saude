@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from chamados.models import Chamado, EventoChamado, ProcedimentoEntry
-from tests.fabricas import cliente, criar_chamado, criar_solicitante, criar_tecnico, mensagens
+from tests.fabricas import cliente, criar_chamado, criar_setor, criar_solicitante, criar_tecnico, mensagens
 
 
 class FechamentoEReaberturaTests(TestCase):
@@ -97,6 +97,29 @@ class FechamentoEReaberturaTests(TestCase):
         self.assertEqual(self.chamado.status, Chamado.Status.FECHADO)
         self.assertEqual(self.chamado.reaberturas, 0)
 
+    def test_detalhe_fechado_tem_um_so_aviso_com_prazo_relativo_de_reabertura(self):
+        self.fechar()
+        fechado_em = timezone.now() - timedelta(minutes=1, seconds=30)  # faltam ~23h 58min30s
+        Chamado.objects.filter(pk=self.chamado.pk).update(fechado_em=fechado_em)
+        url = reverse('chamados:detail', args=[self.chamado.pk])
+
+        detalhe = cliente(self.solicitante).get(url)
+        self.assertContains(detalhe, 'Você pode reabrir nas próximas', count=1)
+        self.assertContains(detalhe, '<strong>23h 58min</strong>', html=False)
+        self.assertContains(detalhe, 'data-bs-target="#reabrirChamado"', count=1)
+        self.assertNotContains(detalhe, 'O problema continua?')
+
+        equipe = cliente(self.tecnico).get(url)
+        self.assertContains(equipe, 'O solicitante pode reabrir nas próximas')
+        self.assertNotContains(equipe, 'id="reabrirChamado"')
+
+        vencido = timezone.now() - timedelta(days=Chamado.DIAS_REABERTURA, minutes=1)
+        Chamado.objects.filter(pk=self.chamado.pk).update(fechado_em=vencido)
+        detalhe = cliente(self.solicitante).get(url)
+        self.assertContains(detalhe, 'Chamado fechado em')
+        self.assertNotContains(detalhe, 'reabrir nas próximas')
+        self.assertNotContains(detalhe, 'id="reabrirChamado"')
+
     def test_reabrir_exige_motivo(self):
         self.fechar()
         self.reabrir(texto='')
@@ -157,6 +180,93 @@ class FechamentoEReaberturaTests(TestCase):
         self.chamado.refresh_from_db()
         self.assertEqual(self.chamado.status, Chamado.Status.FECHADO)
         self.assertIn('Este chamado já foi fechado e não pode mais ser alterado.', mensagens(resposta))
+
+    def test_nao_encerra_sem_tecnico_responsavel(self):
+        chamado = criar_chamado()  # ninguém pegou
+        url = reverse('chamados:detail', args=[chamado.pk])
+        detalhe = cliente(self.tecnico).get(url)
+        # Sem técnico, a ação principal é assumir o chamado (com o aviso ao lado); encerrar não é oferecido.
+        self.assertContains(detalhe, 'Sem técnico atribuído')
+        self.assertContains(detalhe, 'Assumir chamado')
+        self.assertNotContains(detalhe, 'data-bs-target="#encerrarModal"')
+
+        resposta = cliente(self.tecnico).post(
+            reverse('chamados:fechar', args=[chamado.pk]), {'notas': 'Resolvido.'}, follow=True
+        )
+
+        chamado.refresh_from_db()
+        self.assertNotEqual(chamado.status, Chamado.Status.FECHADO)
+        self.assertFalse(chamado.procedimentos.filter(tipo=ProcedimentoEntry.Tipo.ENCERRAMENTO).exists())
+        self.assertIn('Atribua o chamado a um técnico antes de encerrá-lo.', mensagens(resposta))
+        self.assertContains(resposta, 'alert-danger')  # erro fica fixo na tela, não vira toast
+
+    def test_cabecalho_mostra_quem_atende_e_relato_fica_no_historico(self):
+        url = reverse('chamados:detail', args=[self.chamado.pk])  # setUp: self.tecnico assumiu
+        detalhe = cliente(self.tecnico).get(url)
+        self.assertContains(detalhe, 'Você está atendendo este chamado')
+        self.assertContains(detalhe, 'Relato do solicitante')
+        self.assertContains(detalhe, f'&middot; {self.chamado.setor}')  # "Serviço · Setor" no título
+
+        outro = cliente(criar_tecnico()).get(url)
+        self.assertContains(outro, 'Em atendimento por')
+        self.assertNotContains(outro, 'Você está atendendo este chamado')
+
+    def test_chamado_antigo_fechado_sem_tecnico_mostra_fechamento_automatico(self):
+        self.fechar()
+        Chamado.objects.filter(pk=self.chamado.pk).update(atendente=None)
+        self.chamado.eventos.filter(tipo=EventoChamado.Tipo.FECHADO).update(autor=None)
+
+        detalhe = cliente(self.tecnico).get(reverse('chamados:detail', args=[self.chamado.pk]))
+        self.assertContains(detalhe, 'Fechado automaticamente')
+        self.assertNotContains(detalhe, 'Não atribuído')
+
+    def test_fechado_mostra_cumprimento_do_sla_e_tempo_de_resolucao(self):
+        self.fechar()
+        url = reverse('chamados:detail', args=[self.chamado.pk])
+        detalhe = cliente(self.solicitante).get(url)
+        self.assertContains(detalhe, 'Dentro do SLA')
+        self.assertContains(detalhe, 'Fechado em')
+        self.assertContains(detalhe, 'Tempo de resolução')
+
+        # Fechado 20 dias depois do prazo: violado, e quanto passou.
+        self.chamado.refresh_from_db()
+        Chamado.objects.filter(pk=self.chamado.pk).update(
+            fechado_no_prazo=False, prazo_sla=self.chamado.fechado_em - timedelta(days=20, hours=3),
+        )
+        detalhe = cliente(self.solicitante).get(url)
+        self.assertContains(detalhe, 'SLA violado')
+        self.assertContains(detalhe, 'Fechado 20d 3h depois do prazo.')
+        self.assertNotContains(detalhe, 'Dentro do SLA')
+
+    def test_avaliacao_feita_aparece_no_card_e_reabrir_apaga_o_comentario(self):
+        self.fechar()
+        resposta = self.avaliar('4', comentario='Resolveu rápido')
+        self.assertContains(resposta, 'Sua avaliação')
+        self.assertContains(resposta, 'aria-label="4 de 5 estrelas"')
+        self.assertContains(resposta, '4 de 5 · Satisfeito')
+        self.assertContains(resposta, 'Resolveu rápido')
+        self.assertContains(resposta, 'data-hd-mensagem')  # "Obrigado pela avaliação!" é um toast
+        self.assertNotContains(resposta, 'data-bs-target="#avaliacaoModal"')  # já avaliou
+
+        equipe = cliente(self.tecnico).get(reverse('chamados:detail', args=[self.chamado.pk]))
+        self.assertContains(equipe, 'Avaliação do solicitante')
+
+        self.reabrir()
+        self.chamado.refresh_from_db()
+        self.assertEqual(self.chamado.avaliacao_comentario, '')
+
+    def test_solicitante_nao_ve_criterios_internos_nem_o_proprio_card(self):
+        setor = criar_setor(critico=True)
+        chamado = criar_chamado(solicitante=criar_solicitante(setor=setor), setor=setor)
+        url = reverse('chamados:detail', args=[chamado.pk])
+
+        detalhe = cliente(chamado.solicitante).get(url)
+        self.assertNotContains(detalhe, 'Setor crítico')
+        self.assertNotContains(detalhe, '>Solicitante</h2>')
+
+        equipe = cliente(self.tecnico).get(url)
+        self.assertContains(equipe, 'Setor crítico')
+        self.assertContains(equipe, '>Solicitante</h2>')
 
 
 class AvisoDeChamadoFechadoTests(TestCase):

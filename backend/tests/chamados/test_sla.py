@@ -10,7 +10,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from chamados.models import Chamado, Prioridade, SLAPrioridade, prioridade_do_chamado
+from chamados.models import Chamado, Impacto, Prioridade, SLAPrioridade, prioridade_do_chamado
 from tests.fabricas import cliente, criar_chamado, criar_setor, criar_solicitante, criar_subcategoria, criar_tecnico
 
 AGORA = timezone.now()
@@ -178,3 +178,44 @@ class AndamentoDoSLATests(TestCase):
             self.assertFalse(self.chamado.sla_estourado)
             self.assertTrue(self.chamado.encerrado)
             self.assertFalse(self.chamado.fechado_no_prazo)
+
+
+class ImpactoTests(TestCase):
+    """Impacto do incidente (informado pelo solicitante): só "vários setores" sobe a prioridade, um nível,
+    somando com o setor crítico; crítica é o teto; requisições não têm impacto."""
+
+    def test_funcao_prioridade_com_impacto(self):
+        comum, critico = criar_setor(critico=False), criar_setor(critico=True)
+
+        self.assertEqual(prioridade_do_chamado(Prioridade.BAIXA, comum, Impacto.INDIVIDUAL), Prioridade.BAIXA)
+        self.assertEqual(prioridade_do_chamado(Prioridade.BAIXA, comum, Impacto.SETOR), Prioridade.BAIXA)
+        self.assertEqual(prioridade_do_chamado(Prioridade.BAIXA, comum, Impacto.VARIOS_SETORES), Prioridade.MEDIA)
+        self.assertEqual(prioridade_do_chamado(Prioridade.BAIXA, critico, Impacto.VARIOS_SETORES), Prioridade.ALTA)
+        self.assertEqual(prioridade_do_chamado(Prioridade.ALTA, critico, Impacto.VARIOS_SETORES), Prioridade.CRITICA)
+        self.assertEqual(prioridade_do_chamado(Prioridade.CRITICA, comum, Impacto.VARIOS_SETORES), Prioridade.CRITICA)
+
+    def test_incidente_em_varios_setores_sobe_prioridade_e_encurta_o_sla(self):
+        subcategoria = criar_subcategoria(prioridade='baixa', tipo='incidente')
+        so_eu = criar_chamado(subcategoria=subcategoria, impacto=Impacto.INDIVIDUAL)
+        varios = criar_chamado(subcategoria=subcategoria, impacto=Impacto.VARIOS_SETORES)
+
+        self.assertEqual(so_eu.prioridade, Prioridade.BAIXA)
+        self.assertEqual(varios.prioridade, Prioridade.MEDIA)
+        self.assertLess(varios.prazo_sla - varios.criado_em, so_eu.prazo_sla - so_eu.criado_em)
+
+    def test_requisicao_ignora_impacto(self):
+        chamado = criar_chamado(
+            subcategoria=criar_subcategoria(prioridade='baixa', tipo='requisicao'), impacto=Impacto.VARIOS_SETORES,
+        )
+
+        self.assertEqual(chamado.impacto, '')
+        self.assertEqual(chamado.prioridade, Prioridade.BAIXA)
+
+    def test_impacto_vale_so_na_abertura(self):
+        chamado = criar_chamado(subcategoria=criar_subcategoria(prioridade='baixa'), impacto=Impacto.INDIVIDUAL)
+
+        chamado.impacto = Impacto.VARIOS_SETORES
+        chamado.save()
+
+        chamado.refresh_from_db()
+        self.assertEqual(chamado.prioridade, Prioridade.BAIXA)

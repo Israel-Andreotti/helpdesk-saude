@@ -50,6 +50,76 @@ class AberturaTests(TestCase):
         self.assertTrue(resposta.context['form'].errors)
 
 
+class AberturaDeIncidenteTests(TestCase):
+    """Na abertura de um incidente o solicitante informa o impacto (quem é afetado)."""
+
+    def setUp(self):
+        self.solicitante = criar_solicitante()
+        self.incidente = criar_subcategoria(prioridade='baixa', tipo='incidente')
+
+    def abrir(self, subcategoria=None, **dados):
+        subcategoria = subcategoria or self.incidente
+        campos = {
+            'categoria': subcategoria.categoria_id, 'subcategoria': subcategoria.pk,
+            'setor': self.solicitante.setor_id, 'descricao': 'A impressora não imprime.',
+        }
+        campos.update(dados)
+        return cliente(self.solicitante).post(reverse('chamados:create'), campos, follow=True)
+
+    def chamado(self):
+        return Chamado.objects.filter(solicitante=self.solicitante).get()
+
+    def test_incidente_exige_impacto(self):
+        resposta = self.abrir()
+
+        self.assertFalse(Chamado.objects.filter(solicitante=self.solicitante).exists())
+        self.assertIn('Informe quem é afetado pelo problema.', resposta.context['form'].errors['impacto'])
+
+    def test_impacto_invalido_e_recusado(self):
+        resposta = self.abrir(impacto='hospital_inteiro')
+
+        self.assertFalse(Chamado.objects.filter(solicitante=self.solicitante).exists())
+        self.assertIn('impacto', resposta.context['form'].errors)
+
+    def test_impacto_em_varios_setores_eleva_a_prioridade_e_fica_no_log(self):
+        self.abrir(impacto='varios_setores')
+
+        chamado = self.chamado()
+        self.assertEqual(chamado.impacto, 'varios_setores')
+        self.assertEqual(chamado.prioridade, 'media')
+        abertura = chamado.eventos.get(tipo=EventoChamado.Tipo.ABERTURA).descricao
+        self.assertIn('impacto: vários setores', abertura)
+        self.assertIn('elevada por impacto em vários setores', abertura)
+
+    def test_impacto_e_setor_critico_somam(self):
+        self.abrir(impacto='varios_setores', setor=criar_setor(critico=True).pk)
+
+        chamado = self.chamado()
+        self.assertEqual(chamado.prioridade, 'alta')
+        self.assertIn('elevada por setor crítico e impacto em vários setores',
+                      chamado.eventos.get(tipo=EventoChamado.Tipo.ABERTURA).descricao)
+
+    def test_impacto_individual_mantem_a_prioridade(self):
+        self.abrir(impacto='individual')
+
+        chamado = self.chamado()
+        self.assertEqual((chamado.impacto, chamado.prioridade), ('individual', 'baixa'))
+        self.assertNotIn('elevada', chamado.eventos.get(tipo=EventoChamado.Tipo.ABERTURA).descricao)
+
+    def test_requisicao_nao_pede_nem_guarda_impacto(self):
+        requisicao = criar_subcategoria(prioridade='baixa', tipo='requisicao')
+        self.abrir(subcategoria=requisicao, impacto='varios_setores')
+
+        chamado = self.chamado()
+        self.assertEqual((chamado.impacto, chamado.prioridade), ('', 'baixa'))
+
+    def test_detalhe_mostra_o_impacto(self):
+        self.abrir(impacto='setor')
+
+        resposta = cliente(criar_tecnico()).get(reverse('chamados:detail', args=[self.chamado().pk]))
+        self.assertContains(resposta, 'Impacto: Meu setor')
+
+
 class AtendimentoTests(TestCase):
     def setUp(self):
         self.tecnico = criar_tecnico()
@@ -126,6 +196,176 @@ class AtendimentoTests(TestCase):
         self.assertFalse(self.chamado.procedimentos.exists())
 
 
+class EsperaEAtribuicaoTests(TestCase):
+    """Colocar em espera (solicitante ou fornecedor), retomar e atribuir/reatribuir pela lateral."""
+
+    def setUp(self):
+        self.tecnico = criar_tecnico()
+        self.chamado = criar_chamado()
+        cliente(self.tecnico).post(reverse('chamados:pegar', args=[self.chamado.pk]))
+
+    def url(self, nome, chamado=None):
+        return reverse(f'chamados:{nome}', args=[(chamado or self.chamado).pk])
+
+    def aguardar_fornecedor(self, **dados):
+        dados = {'fornecedor': 'Operadora X', 'motivo': 'Link fora do ar', 'protocolo': 'OP-123', **dados}
+        return cliente(self.tecnico).post(self.url('aguardar_fornecedor'), dados, follow=True)
+
+    def test_aguardar_fornecedor_registra_e_nao_pausa_o_sla(self):
+        prazo = self.chamado.prazo_sla
+        self.aguardar_fornecedor()
+
+        self.chamado.refresh_from_db()
+        self.assertEqual(self.chamado.status, Chamado.Status.AGUARDANDO_FORNECEDOR)
+        self.assertEqual((self.chamado.fornecedor_espera, self.chamado.protocolo_fornecedor), ('Operadora X', 'OP-123'))
+        self.assertFalse(self.chamado.sla_pausado)
+        self.assertEqual(self.chamado.prazo_sla, prazo)
+        self.assertTrue(self.chamado.eventos.filter(tipo=EventoChamado.Tipo.AGUARDANDO_FORNECEDOR).exists())
+        # Motivo e protocolo ficam numa nota interna; o solicitante não vê.
+        nota = self.chamado.procedimentos.get(tipo=ProcedimentoEntry.Tipo.INTERNO)
+        self.assertIn('OP-123', nota.texto)
+        self.assertIn('Link fora do ar', nota.texto)
+        pagina = cliente(self.chamado.solicitante).get(self.url('detail'))
+        self.assertContains(pagina, 'Aguardando fornecedor')
+        self.assertNotContains(pagina, 'OP-123')
+
+    def test_fornecedor_e_motivo_sao_obrigatorios(self):
+        for faltando in ('fornecedor', 'motivo'):
+            with self.subTest(faltando=faltando):
+                resposta = self.aguardar_fornecedor(**{faltando: '  '})
+                self.assertIn('Informe o fornecedor e o motivo da espera.', mensagens(resposta))
+        self.chamado.refresh_from_db()
+        self.assertEqual(self.chamado.status, Chamado.Status.EM_ANDAMENTO)
+
+    def test_retomar_a_espera_do_fornecedor(self):
+        self.aguardar_fornecedor()
+        detalhe = cliente(self.tecnico).get(self.url('detail'))
+        self.assertContains(detalhe, 'Retomar atendimento')
+        self.assertNotContains(detalhe, 'Colocar em espera')
+
+        cliente(self.tecnico).post(self.url('retomar'))
+        self.chamado.refresh_from_db()
+        self.assertEqual(self.chamado.status, Chamado.Status.EM_ANDAMENTO)
+        self.assertEqual(self.chamado.fornecedor_espera, '')
+        self.assertIsNone(self.chamado.aguardando_fornecedor_em)
+        retomado = self.chamado.eventos.get(tipo=EventoChamado.Tipo.RETOMADO)
+        self.assertIn('Operadora X', retomado.descricao)
+        self.assertContains(cliente(self.tecnico).get(self.url('detail')), 'Colocar em espera')
+
+    def test_nao_troca_de_espera_sem_retomar(self):
+        self.aguardar_fornecedor()
+        cliente(self.tecnico).post(self.url('aguardar_solicitante'), {'texto': 'Qual o ramal?'})
+
+        self.chamado.refresh_from_db()
+        self.assertEqual(self.chamado.status, Chamado.Status.AGUARDANDO_FORNECEDOR)
+
+    def test_fechar_durante_a_espera_do_fornecedor_limpa_os_dados(self):
+        self.aguardar_fornecedor()
+        cliente(self.tecnico).post(self.url('fechar'), {'notas': 'Operadora normalizou o link.'})
+
+        self.chamado.refresh_from_db()
+        self.assertEqual(self.chamado.status, Chamado.Status.FECHADO)
+        self.assertEqual(self.chamado.fornecedor_espera, '')
+
+    def test_vencimento_do_sla_continua_no_horario_em_que_venceu(self):
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.utils import timezone
+
+        vencido = timezone.now() - timedelta(hours=2)
+        Chamado.objects.filter(pk=self.chamado.pk).update(prazo_sla=vencido)
+        cliente(self.tecnico).post(self.url('aguardar_solicitante'), {'texto': 'Qual o ramal?'})
+        # Três horas parado: ao retomar, o prazo é estendido, mas o vencimento fica onde aconteceu.
+        with mock.patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=3)):
+            cliente(self.tecnico).post(self.url('retomar'))
+        self.chamado.refresh_from_db()
+
+        self.assertEqual(self.chamado.sla_vencido_em, vencido)
+        self.assertGreater(self.chamado.prazo_sla, vencido)
+        linha = cliente(self.tecnico).get(self.url('detail')).context['linha_do_tempo']
+        self.assertIn(('sla_vencido', {'criado_em': vencido, 'fornecedor': ''}), linha)
+
+    def test_sla_que_vence_na_espera_do_fornecedor_fica_explicado(self):
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.utils import timezone
+
+        prazo = timezone.now() + timedelta(hours=1)
+        Chamado.objects.filter(pk=self.chamado.pk).update(prazo_sla=prazo)
+        self.aguardar_fornecedor()
+        # Três horas esperando: o prazo (que não pausa) vence no meio da espera.
+        depois = timezone.now() + timedelta(hours=3)
+        with mock.patch('django.utils.timezone.now', return_value=depois):
+            equipe = cliente(self.tecnico).get(self.url('detail'))  # ainda esperando: já explica
+            self.assertContains(equipe, 'Venceu enquanto aguardava o fornecedor <strong>Operadora X</strong> (protocolo OP-123)')
+            cliente(self.tecnico).post(self.url('retomar'))
+            self.chamado.refresh_from_db()
+
+            self.assertEqual((self.chamado.sla_vencido_fornecedor, self.chamado.sla_vencido_protocolo), ('Operadora X', 'OP-123'))
+            esperado = self.chamado.tempo_aguardando_fornecedor  # ~3h esperando
+            self.assertTrue(timedelta(hours=2, minutes=59) <= esperado <= timedelta(hours=3, minutes=1), esperado)
+            self.assertEqual(self.chamado.prazo_sla, prazo)  # o SLA não pausou
+            self.assertEqual(self.chamado.sla_vencido_em, prazo)
+            equipe = cliente(self.tecnico).get(self.url('detail'))
+            self.assertContains(equipe, 'Prazo de SLA vencido durante a espera pelo fornecedor Operadora X')
+            self.assertContains(equipe, 'aguardando fornecedor no total')
+            # O solicitante vê o fornecedor, mas não o protocolo externo.
+            solicitante = cliente(self.chamado.solicitante).get(self.url('detail'))
+            self.assertContains(solicitante, 'Venceu enquanto aguardava o fornecedor')
+            self.assertNotContains(solicitante, 'OP-123')
+
+    def test_sla_ja_vencido_antes_da_espera_nao_e_atribuido_ao_fornecedor(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        Chamado.objects.filter(pk=self.chamado.pk).update(prazo_sla=timezone.now() - timedelta(hours=1))
+        self.aguardar_fornecedor()
+        cliente(self.tecnico).post(self.url('retomar'))
+        self.chamado.refresh_from_db()
+
+        self.assertEqual(self.chamado.sla_vencido_fornecedor, '')
+        self.assertIsNone(self.chamado.sla_vencido_aguardando_fornecedor)
+        self.assertNotContains(cliente(self.tecnico).get(self.url('detail')), 'Venceu enquanto aguardava')
+
+    def test_atribuir_chamado_sem_responsavel_e_reatribuir(self):
+        livre = criar_chamado()
+        outro = criar_tecnico()
+        detalhe = cliente(self.tecnico).get(self.url('detail', livre))
+        self.assertContains(detalhe, 'Atribuir a um técnico')
+        self.assertContains(detalhe, 'Sem técnico atribuído')
+
+        cliente(self.tecnico).post(self.url('reatribuir', livre), {'atendente': outro.pk})
+        livre.refresh_from_db()
+        self.assertEqual(livre.atendente, outro)
+        self.assertTrue(livre.eventos.filter(tipo=EventoChamado.Tipo.ATRIBUICAO, descricao__startswith='Atribuiu').exists())
+
+        detalhe = cliente(self.tecnico).get(self.url('detail', livre))
+        self.assertContains(detalhe, 'Reatribuir chamado')
+        self.assertContains(detalhe, 'Responsável atual:')
+        cliente(self.tecnico).post(self.url('reatribuir', livre), {'atendente': self.tecnico.pk})
+        livre.refresh_from_db()
+        self.assertEqual(livre.atendente, self.tecnico)
+        self.assertTrue(livre.eventos.filter(tipo=EventoChamado.Tipo.REATRIBUICAO).exists())
+
+    def test_reatribuir_para_o_mesmo_tecnico_nao_registra_nada(self):
+        resposta = cliente(self.tecnico).post(self.url('reatribuir'), {'atendente': self.tecnico.pk}, follow=True)
+
+        self.assertTrue(any('já é o responsável' in m for m in mensagens(resposta)))
+        self.assertFalse(self.chamado.eventos.filter(tipo=EventoChamado.Tipo.REATRIBUICAO).exists())
+
+    def test_solicitante_nao_coloca_em_espera_nem_atribui(self):
+        solicitante = self.chamado.solicitante
+        cliente(solicitante).post(self.url('aguardar_fornecedor'), {'fornecedor': 'X', 'motivo': 'Y'})
+        cliente(solicitante).post(self.url('reatribuir'), {'atendente': criar_tecnico().pk})
+
+        self.chamado.refresh_from_db()
+        self.assertEqual(self.chamado.status, Chamado.Status.EM_ANDAMENTO)
+        self.assertEqual(self.chamado.atendente, self.tecnico)
+
+
 class LogDeEventosTests(TestCase):
     """O log do ciclo de vida registra cada mudança de estado, na ordem, com o autor."""
 
@@ -191,7 +431,7 @@ class AcoesForaDoEstadoCertoTests(TestCase):
         self.aguardar()
         resposta = self.aguardar()
 
-        self.assertIn('Este chamado já está aguardando o solicitante.', mensagens(resposta))
+        self.assertTrue(any('já está em espera (aguardando solicitante)' in m for m in mensagens(resposta)))
         self.assertEqual(self.chamado.procedimentos.count(), 1)
 
     def test_aguardar_chamado_sem_tecnico_atribui_a_quem_pediu(self):
@@ -204,7 +444,7 @@ class AcoesForaDoEstadoCertoTests(TestCase):
     def test_retomar_chamado_que_nao_esta_aguardando(self):
         resposta = cliente(self.tecnico).post(self.url('retomar'), follow=True)
 
-        self.assertIn('Este chamado não está aguardando o solicitante.', mensagens(resposta))
+        self.assertIn('Este chamado não está em espera.', mensagens(resposta))
         self.assertFalse(self.chamado.eventos.filter(tipo=EventoChamado.Tipo.RETOMADO).exists())
 
     def test_resposta_vazia_do_solicitante(self):

@@ -103,6 +103,14 @@
         <option value="{{ valor }}" {% if valor == tipo_selecionado %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
     </select>
+    {% if user.perfil != 'solicitante' %}
+    <select name="impacto" class="form-select flex-grow-1" style="min-width: 160px; max-width: 200px;" onchange="this.form.submit()" aria-label="Filtrar por impacto">
+        <option value="">Todos os impactos</option>
+        {% for valor, label in impacto_choices %}
+        <option value="{{ valor }}" {% if valor == impacto_selecionado %}selected{% endif %}>Impacto: {{ label }}</option>
+        {% endfor %}
+    </select>
+    {% endif %}
     {% if tecnicos %}
     <select name="atendente" class="form-select flex-grow-1" style="min-width: 160px; max-width: 210px;" onchange="this.form.submit()">
         <option value="">Todos os técnicos</option>
@@ -120,7 +128,7 @@
             {% endfor %}
         </select>
     </div>
-    {% if q or status_selecionado or categoria_selecionada or atendente_selecionado or tipo_selecionado %}
+    {% if q or status_selecionado or categoria_selecionada or atendente_selecionado or tipo_selecionado or impacto_selecionado %}
     <a href="{% url 'chamados:list' %}{% if aba == 'fechados' %}?aba=fechados{% endif %}" class="btn btn-outline-secondary btn-sm">Limpar</a>
     {% endif %}
 </form>
@@ -216,6 +224,8 @@
                 <td data-col="codigo" class="text-nowrap hd-codigo" title="{{ chamado.get_tipo_display }}{% if chamado.categoria %} · {{ chamado.categoria }}{% endif %}">{{ chamado.codigo }}</td>
                 {% elif col.chave == 'prioridade' %}
                 <td data-col="prioridade"{% if not col.visivel %} class="d-none"{% endif %}><span class="badge rounded-pill {{ chamado.prioridade|prioridade_badge }}">{{ chamado.get_prioridade_display }}</span></td>
+                {% elif col.chave == 'impacto' %}
+                <td data-col="impacto" class="text-nowrap{% if not col.visivel %} d-none{% endif %}">{% impacto_badge chamado.impacto vazio=True %}</td>
                 {% elif col.chave == 'status' %}
                 <td data-col="status"{% if not col.visivel %} class="d-none"{% endif %}>
                     <span class="badge rounded-pill {{ chamado.status|status_badge }}">{{ chamado.get_status_display }}</span>

@@ -59,8 +59,14 @@ class UsuarioCadastroForm(forms.ModelForm):
             'vip': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, editor=None, **kwargs):
+        """`editor` = quem está cadastrando/editando: o campo perfil só aceita os perfis que ele pode
+        conceder (validado aqui no servidor; sem editor, só solicitante — menor privilégio)."""
         super().__init__(*args, **kwargs)
+        permitidos = editor.perfis_atribuiveis() if editor else [Usuario.Perfil.SOLICITANTE]
+        self.fields['perfil'].choices = [(v, r) for v, r in Usuario.Perfil.choices if v in permitidos]
+        if Usuario.Perfil.ADMINISTRADOR not in permitidos:
+            self.fields['perfil'].help_text = 'Perfis de técnico e administrador só são concedidos por um administrador.'
         for campo in ('first_name', 'last_name', 'email'):
             self.fields[campo].required = True
         self.fields['setor'].empty_label = 'Selecione um setor'

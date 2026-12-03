@@ -80,6 +80,46 @@ class SlaDistanciaTests(TestCase):
                 self.assertEqual(sla_distancia(chamado), esperado)
 
 
+class SlaDistanciaExtensoTests(TestCase):
+    def test_arredonda_para_leitura_rapida(self):
+        from core.templatetags.chamado_extras import sla_distancia_extenso
+
+        chamado = criar_chamado()
+        agora = timezone.now()
+        casos = [
+            (-timedelta(days=43, hours=15), '43 dias'),
+            (-timedelta(days=1, hours=2), '1 dia'),
+            (timedelta(hours=5, minutes=20, seconds=30), '5h 20min'),
+            (timedelta(hours=2, seconds=30), '2h'),
+            (timedelta(minutes=12, seconds=30), '12 min'),
+        ]
+        with mock.patch('django.utils.timezone.now', return_value=agora):
+            for diferenca, esperado in casos:
+                with self.subTest(diferenca=diferenca):
+                    chamado.prazo_sla = agora + diferenca
+                    self.assertEqual(sla_distancia_extenso(chamado), esperado)
+
+
+class TempoAteTests(TestCase):
+    def test_formata_em_horas_e_minutos_sem_dias(self):
+        from core.templatetags.chamado_extras import tempo_ate
+
+        agora = timezone.now()
+        casos = [
+            (timedelta(hours=23, minutes=58, seconds=30), '23h 58min'),
+            (timedelta(hours=24), '24h'),
+            (timedelta(hours=30, minutes=5), '30h 5min'),
+            (timedelta(minutes=5), '5min'),
+            (timedelta(seconds=20), '1min'),  # ainda dá tempo: nunca mostra "0min"
+            (-timedelta(minutes=1), ''),
+        ]
+        with mock.patch('django.utils.timezone.now', return_value=agora):
+            for diferenca, esperado in casos:
+                with self.subTest(diferenca=diferenca):
+                    self.assertEqual(tempo_ate(agora + diferenca), esperado)
+            self.assertEqual(tempo_ate(None), '')
+
+
 class InicioTests(TestCase):
     def test_exige_login(self):
         resposta = cliente().get(reverse('core:inicio'))

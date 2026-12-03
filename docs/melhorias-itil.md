@@ -20,7 +20,7 @@ conforme forem implementados.
 | # | Melhoria | Prática ITIL | Situação |
 |---|---|---|---|
 | 1 | Incidente × Requisição de Serviço | Gerenciamento de Incidentes / de Requisições | **Implementado** |
-| 2 | Prioridade por matriz Impacto × Urgência | Gerenciamento de Incidentes | Proposto |
+| 2 | Prioridade por matriz Impacto × Urgência | Gerenciamento de Incidentes | **Parcial** (impacto) |
 | 3 | Registro completo do ciclo de vida (log de eventos) | Gerenciamento de Incidentes / auditoria | **Implementado** |
 | 4 | Escalonamento funcional e hierárquico | Central de Serviços / Nível de Serviço | Proposto |
 | 5 | Código de resolução e Base de Conhecimento | Gerenciamento do Conhecimento | Proposto |
@@ -54,6 +54,11 @@ da subcategoria, com o setor crítico subindo um nível — uma aproximação do
 **Proposta:** na abertura, o solicitante informa o alcance ("só eu / meu setor / vários setores")
 e a urgência; o sistema calcula a prioridade pela matriz, e o setor crítico continua pesando no
 impacto.
+
+**Implementado (impacto):** nos incidentes o solicitante informa o alcance (só eu / meu setor /
+vários setores). A prioridade continua partindo da subcategoria; impacto em vários setores sobe um
+nível, somando com o setor crítico (teto: crítica). A urgência ainda não é perguntada — a
+subcategoria segue como aproximação dela.
 
 ### 3. Registro completo do ciclo de vida (log de eventos) — implementado
 
