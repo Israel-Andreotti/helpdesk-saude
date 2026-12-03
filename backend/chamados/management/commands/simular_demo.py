@@ -1,6 +1,6 @@
 """Um passo da simulação de uso para a demonstração (ver chamados/demo.py).
 
-Em produção roda como cron no Railway (a cada 10 minutos), num serviço com DEMO=True.
+Não roda sozinho em produção; para usar lá, rode com DEMO=True.
 Localmente: python manage.py simular_demo --forcar
 """
 

@@ -3,7 +3,7 @@ ele ainda não existir. Roda a cada inicialização em produção (start.sh), po
 conta existente: senha, perfil e status trocados depois pelo próprio sistema são preservados.
 
 Para recuperar o acesso a uma conta existente, use `python manage.py changepassword <usuário>`
-num shell do Railway (ou o Django admin com outro superusuário)."""
+num shell da hospedagem (ou o Django admin com outro superusuário)."""
 
 import os
 

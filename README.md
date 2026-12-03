@@ -4,7 +4,9 @@ TCC: central de serviços (service desk) de TI voltada a um ambiente hospitalar,
 atendimento de chamados, SLA, catálogo de serviços, gestão de ativos e painel de indicadores,
 seguindo práticas do ITIL 4.
 
-**Em produção:** https://tcc30-production.up.railway.app
+**Demonstração online:** hospedada no Render (plano gratuito) com banco no Neon; veja
+[Deploy](#deploy-render--neon). No plano gratuito o site "dorme" sem uso, e o primeiro acesso depois
+disso leva cerca de um minuto.
 
 Django 5.2 full-stack (templates renderizados no servidor + Bootstrap 5), PostgreSQL, sem API REST
 nem frontend separado.
@@ -161,52 +163,45 @@ um cenário com resultados calculados à mão.
 A cada push na `master` e em cada pull request, o **GitHub Actions** sobe um PostgreSQL, verifica
 o projeto e as migrations e roda a suíte com cobertura (`.github/workflows/testes.yml`).
 
-## Deploy (Railway)
+## Deploy (Render + Neon)
 
-Projeto no [Railway](https://railway.com) (plano Hobby) com dois serviços: **Postgres** e o
-repositório. Todo push na `master` gera um deploy automático.
+A demonstração online usa só planos gratuitos: o site no [Render](https://render.com) e o banco
+PostgreSQL no [Neon](https://neon.tech). O arquivo `render.yaml`, na raiz, descreve o serviço; todo
+push na `master` gera um deploy automático.
 
-| Configuração do serviço | Valor |
-|---|---|
-| Root Directory | `/backend` |
-| Custom Start Command | `bash start.sh` |
-| Healthcheck Path | `/usuarios/login/` |
-| Public Networking | domínio gerado na porta `8080` |
+1. **Banco (Neon):** crie um projeto e copie, em *Connection Details*, a connection string
+   **direta** (com *Connection pooling* desligado), que termina em `?sslmode=require`.
+2. **Site (Render):** *New > Blueprint*, escolha este repositório e preencha as variáveis pedidas:
 
 | Variável de ambiente | Valor |
 |---|---|
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
-| `DEBUG` | `False` |
-| `ALLOWED_HOSTS` | `.up.railway.app,healthcheck.railway.app` (o segundo é exigido pelo healthcheck) |
-| `CSRF_TRUSTED_ORIGINS` | `https://*.up.railway.app` |
-| `PORT` | `8080` |
+| `DATABASE_URL` | a connection string do Neon |
 | `SECRET_KEY` | valor aleatório (obrigatório; chave ausente ou fraca impede a subida): `python -c "import secrets; print(secrets.token_urlsafe(50))"` |
 | `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | administrador inicial (usado só para criá-lo) |
+
+`DEBUG=False` e a versão do Python já vêm do `render.yaml`. O domínio `*.onrender.com` do serviço
+é aceito automaticamente (variável `RENDER_EXTERNAL_HOSTNAME`, definida pelo próprio Render), então
+`ALLOWED_HOSTS` e `CSRF_TRUSTED_ORIGINS` só são necessárias para um domínio próprio. O IP do cliente,
+usado no bloqueio de login, vem do cabeçalho `X-Forwarded-For` (mude com `CABECALHO_IP_CLIENTE` em
+outra hospedagem).
 
 A cada inicialização, `backend/start.sh` roda `collectstatic`, aplica as migrations, cria o
 administrador inicial **apenas se ele ainda não existir** (`python manage.py garantir_admin_inicial`;
 uma conta existente nunca é alterada, então a senha trocada depois pelo sistema é preservada) e sobe
-o gunicorn. Para recuperar o acesso a essa conta, use `python manage.py changepassword <usuário>` num
-shell do serviço. Os logs de erro e de auditoria das contas aparecem na aba **Deploy Logs** do serviço.
+o gunicorn. Para recuperar o acesso a essa conta, use `python manage.py changepassword <usuário>` no
+*Shell* do serviço. Os logs de erro e de auditoria das contas aparecem na aba **Logs** do serviço.
+
+No plano gratuito o serviço "dorme" depois de uns 15 minutos sem acesso; o primeiro acesso seguinte
+leva cerca de um minuto para acordar. Para uma apresentação, abra o link um pouco antes.
 
 ### Simulação para demonstração
 
 O comando `python manage.py simular_demo` executa um "passo" de um dia de trabalho simulado:
 solicitantes fictícios (login `demo.*`) abrem chamados e técnicos fictícios os atendem, pedem
-informação, fecham; os solicitantes respondem, avaliam e às vezes reabrem. Assim a fila se mexe
-sozinha e o painel de indicadores ganha dados. A simulação nunca mexe em chamados de pessoas reais
-e só roda com `DEMO=True` (localmente: `python manage.py simular_demo --forcar --passos 20`).
-
-No Railway, roda num serviço de **cron** separado, criado a partir do mesmo repositório:
-
-| Configuração | Valor |
-|---|---|
-| Root Directory | `/backend` |
-| Custom Start Command | `python manage.py simular_demo` |
-| Cron Schedule | `*/10 * * * *` (a cada 10 minutos) |
-| Variáveis | `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `SECRET_KEY=${{tcc_3.0.SECRET_KEY}}`, `DEBUG=False`, `DEMO=True` |
-
-Para desligar, remova o agendamento (Cron Schedule) ou o serviço.
+informação, fecham; os solicitantes respondem, avaliam e às vezes reabrem. A simulação nunca mexe em
+chamados de pessoas reais e só roda com `DEMO=True` ou `--forcar` (ex.:
+`python manage.py simular_demo --forcar --passos 20`). Não fica agendada: rode quando quiser
+movimentar a fila e o painel de indicadores.
 
 **Cenários de validação.** `python manage.py simular_cenario --chamados 100 --repeticoes 3 --csv resultado.csv`
 simula cada cenário do início ao fim com um relógio simulado (10 minutos por passo, poucos segundos
@@ -224,11 +219,12 @@ separa os críticos abertos dentro e fora do expediente. Também só roda localm
 
 ### Backup do banco de produção
 
-`backup_railway.bat`, na raiz do projeto, salva um `.dump` do banco do Railway em
-`Documents\tcc_backups`. O script pede a **DATABASE_PUBLIC_URL**, que fica em
-Railway > Postgres > Variables. Para restaurar num banco local:
+`backup_banco.bat`, na raiz do projeto, salva um `.dump` de um banco Postgres hospedado em
+`Documents\tcc_backups`. O script pede a URL de conexão do banco (no Neon, em *Connection Details*).
+Para restaurar num banco local ou levar os dados para outro banco (como o Neon):
 
 ```bash
 createdb tcc_restaurado
 pg_restore --no-owner --no-acl -d tcc_restaurado caminho\do\arquivo.dump
+pg_restore --no-owner --no-acl -d "URL_DO_NEON" caminho\do\arquivo.dump
 ```

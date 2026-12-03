@@ -35,13 +35,20 @@ SECRET_KEY = obter_secret_key(config('SECRET_KEY', default=''), DEBUG)
 LOGIN_RAPIDO = DEBUG and config('LOGIN_RAPIDO', default=False, cast=bool)
 
 # Demonstração: libera o comando simular_demo, que cria chamados e atendimentos fictícios (usuários
-# `demo.*`). Ligado só no serviço de cron do Railway que roda a simulação.
+# `demo.*`). Desligado por padrão; localmente também roda com --forcar.
 DEMO = config('DEMO', default=False, cast=bool)
 
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
 
-# Em produção, informe o domínio público com https (ex.: https://*.up.railway.app).
+# Em produção, informe o domínio público com https (ex.: https://helpdesk.exemplo.com).
 CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv())
+
+# Render: o domínio público do serviço vem nesta variável (definida pela própria hospedagem) e é
+# aceito automaticamente, sem precisar repetir em ALLOWED_HOSTS/CSRF_TRUSTED_ORIGINS.
+RENDER_EXTERNAL_HOSTNAME = config('RENDER_EXTERNAL_HOSTNAME', default='')
+if RENDER_EXTERNAL_HOSTNAME:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+    CSRF_TRUSTED_ORIGINS.append(f'https://{RENDER_EXTERNAL_HOSTNAME}')
 
 if not DEBUG:
     # A hospedagem termina o HTTPS num proxy e repassa a requisição em HTTP com este cabeçalho.
@@ -49,12 +56,14 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     # HSTS: o navegador passa a usar só HTTPS neste domínio. Sem includeSubDomains/preload, porque
-    # o domínio-pai (up.railway.app) não é nosso.
+    # o domínio-pai (ex.: onrender.com) não é nosso.
     SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=60 * 60 * 24 * 30, cast=int)
-    # IP real do cliente para o bloqueio de login (o proxy do Railway informa em X-Real-IP).
-    AXES_IPWARE_META_PRECEDENCE_ORDER = ('HTTP_X_REAL_IP', 'REMOTE_ADDR')
-    # check --deploy: o Railway já redireciona HTTP → HTTPS na borda (SECURE_SSL_REDIRECT aqui quebraria
-    # o healthcheck, que chega por HTTP); includeSubDomains/preload não cabem num subdomínio do Railway.
+    # IP real do cliente para o bloqueio de login: o proxy da hospedagem o informa num cabeçalho (no
+    # Render, X-Forwarded-For). Outra hospedagem pode usar outro (ex.: HTTP_X_REAL_IP).
+    AXES_IPWARE_META_PRECEDENCE_ORDER = (config('CABECALHO_IP_CLIENTE', default='HTTP_X_FORWARDED_FOR'), 'REMOTE_ADDR')
+    # check --deploy: a hospedagem já redireciona HTTP → HTTPS na borda (SECURE_SSL_REDIRECT aqui
+    # quebraria verificações de saúde que chegam por HTTP); includeSubDomains/preload não cabem num
+    # subdomínio da hospedagem.
     SILENCED_SYSTEM_CHECKS = ['security.W005', 'security.W008', 'security.W021']
 
 
@@ -121,7 +130,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 
 DATABASE_URL = config('DATABASE_URL', default=None)
 if DATABASE_URL:
-    # Usado em produção: connection string do Postgres hospedado (no Railway, vem do serviço Postgres).
+    # Usado em produção: connection string do Postgres hospedado (ex.: Neon, com sslmode=require).
     import dj_database_url
 
     DATABASES = {
@@ -226,7 +235,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Testes (backend/tests/): runner padrão, só sem o log de auditoria poluindo a saída.
 TEST_RUNNER = 'tests.runner.Runner'
 
-# Logs no console (o Railway guarda a saída do processo). Sem isto, com DEBUG=False o Django não
+# Logs no console (a hospedagem guarda a saída do processo). Sem isto, com DEBUG=False o Django não
 # registra em lugar nenhum o traceback de um erro 500.
 LOGGING = {
     'version': 1,

@@ -1,6 +1,6 @@
 """Log de auditoria das contas: criação, mudança de perfil, ativação/desativação e toda alteração de
 credencial (reset, troca, link de ativação), além das tentativas negadas. Vai para o console (logs do
-Railway) pelo logger `usuarios.auditoria` — configurado em settings.LOGGING.
+hospedagem) pelo logger `usuarios.auditoria` — configurado em settings.LOGGING.
 
 Nunca registre senhas, senhas temporárias, hashes ou tokens/links de ativação aqui: só quem fez,
 sobre qual conta e o quê."""
