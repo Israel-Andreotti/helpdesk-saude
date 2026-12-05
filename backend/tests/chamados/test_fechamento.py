@@ -197,8 +197,14 @@ class FechamentoEReaberturaTests(TestCase):
         chamado.refresh_from_db()
         self.assertNotEqual(chamado.status, Chamado.Status.FECHADO)
         self.assertFalse(chamado.procedimentos.filter(tipo=ProcedimentoEntry.Tipo.ENCERRAMENTO).exists())
-        self.assertIn('Atribua o chamado a um técnico antes de encerrá-lo.', mensagens(resposta))
+        self.assertIn('Assuma o chamado primeiro.', mensagens(resposta))
         self.assertContains(resposta, 'alert-danger')  # erro fica fixo na tela, não vira toast
+
+    def test_modal_de_encerramento_lembra_da_movimentacao_de_ativo(self):
+        detalhe = cliente(self.tecnico).get(reverse('chamados:detail', args=[self.chamado.pk]))
+
+        self.assertContains(detalhe, 'Houve entrega, troca ou devolução de equipamento?')
+        self.assertContains(detalhe, 'id="encerrarMovimentar"')
 
     def test_cabecalho_mostra_quem_atende_e_relato_fica_no_historico(self):
         url = reverse('chamados:detail', args=[self.chamado.pk])  # setUp: self.tecnico assumiu

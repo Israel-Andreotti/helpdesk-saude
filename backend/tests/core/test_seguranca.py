@@ -20,7 +20,7 @@ class BloqueioDeLoginTests(TestCase):
         self.c = cliente()
 
     def tentar(self, senha):
-        return self.c.post(self.URL, {'username': self.usuario.username, 'password': senha})
+        return self.c.post(self.URL, {'username': self.usuario.matricula, 'password': senha})
 
     def run(self, result=None):
         # O axes registra cada falha no log (WARNING); aqui fica capturado em vez de sujar a saída.
@@ -54,7 +54,7 @@ class BloqueioDeLoginTests(TestCase):
             self.tentar('errada')
         outro = criar_solicitante()
 
-        resposta = self.c.post(self.URL, {'username': outro.username, 'password': SENHA})
+        resposta = self.c.post(self.URL, {'username': outro.matricula, 'password': SENHA})
 
         self.assertEqual(resposta.status_code, 302)
 

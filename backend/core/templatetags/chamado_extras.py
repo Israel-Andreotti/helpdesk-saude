@@ -37,12 +37,22 @@ def chamados_aguardando_resposta(usuario):
     if not getattr(usuario, 'is_authenticated', False) or not usuario.is_solicitante():
         return 0
     aguardando = Chamado.objects.filter(solicitante=usuario, status=Chamado.Status.AGUARDANDO_SOLICITANTE).count()
+    from ativos.models import MovimentacaoAtivo
     from chamados.models import SolicitacaoUsuario
 
     return (
         aguardando + Chamado.fechados_para_avaliar(usuario).count()
         + SolicitacaoUsuario.links_prontos(usuario).count()
+        + MovimentacaoAtivo.emprestimos_a_devolver(usuario).count()
     )
+
+
+@register.simple_tag
+def emprestimos_atrasados(usuario):
+    """Empréstimos que o técnico entregou e não voltaram no prazo (badge do menu de ativos e aviso na fila)."""
+    from ativos.models import MovimentacaoAtivo
+
+    return list(MovimentacaoAtivo.emprestimos_atrasados(usuario).select_related('ativo__modelo__marca', 'chamado'))
 
 
 @register.simple_tag
@@ -87,16 +97,23 @@ def tipo_badge(tipo, rotulo=None):
 
 
 @register.inclusion_tag('chamados/_impacto_badge.html')
-def impacto_badge(impacto, prefixo=False, vazio=False):
+def impacto_badge(impacto, prefixo=False, vazio=False, equipe=False):
     """Selo do impacto do incidente (ícone + texto + cor por nível; "Vários setores" em destaque).
-    `prefixo` escreve "Impacto: ..."; `vazio` mostra "—" quando não há impacto (requisições, antigos)."""
-    from chamados.models import DESCRICAO_IMPACTO, ICONE_IMPACTO, Impacto
+    `prefixo` escreve "Impacto: ..."; `vazio` mostra "—" quando não há impacto (requisições, antigos);
+    `equipe` usa o ponto de vista de quem atende ("Setor" em vez de "Meu setor")."""
+    from chamados.models import (
+        DESCRICAO_IMPACTO, DESCRICAO_IMPACTO_EQUIPE, ICONE_IMPACTO, ROTULO_IMPACTO_EQUIPE, Impacto,
+    )
 
     if impacto not in Impacto.values:
         return {'impacto': '', 'vazio': vazio, 'vazio_titulo': 'Sem impacto informado (requisição ou chamado antigo)'}
+    if equipe:
+        rotulo, descricao = ROTULO_IMPACTO_EQUIPE[impacto], DESCRICAO_IMPACTO_EQUIPE[impacto]
+    else:
+        rotulo, descricao = Impacto(impacto).label, DESCRICAO_IMPACTO[impacto]
     return {
-        'impacto': impacto, 'rotulo': Impacto(impacto).label, 'descricao': DESCRICAO_IMPACTO[impacto],
-        'icone': ICONE_IMPACTO[impacto], 'prefixo': prefixo,
+        'impacto': impacto, 'rotulo': rotulo, 'descricao': descricao, 'icone': ICONE_IMPACTO[impacto],
+        'prefixo': prefixo,
     }
 
 

@@ -74,20 +74,35 @@ class MarcaModeloFormMixin(forms.ModelForm):
             self.add_error('modelo', f'Escolha um modelo da marca {self._marca}.')
         return cleaned_data
 
-    @transaction.atomic
-    def save(self, commit=True):
+    def gravar_modelo(self):
+        """Cria a marca/modelo se forem novos e devolve o Modelo escolhido."""
         marca = self._marca
         if isinstance(marca, str):
             marca = Marca.objects.create(nome=marca)
         modelo = self._modelo
         if isinstance(modelo, str):
             modelo = Modelo.objects.create(marca=marca, nome=modelo)
-        self.instance.modelo = modelo
+        return modelo
+
+    @transaction.atomic
+    def save(self, commit=True):
+        self.instance.modelo = self.gravar_modelo()
         return super().save(commit=commit)
 
 
 class AtivoCadastroForm(MarcaModeloFormMixin):
-    """Cadastro inicial: todo ativo novo entra disponível, lotado na TI. O patrimônio é gerado automaticamente."""
+    """Cadastro de um ou vários ativos iguais (um lote): entram disponíveis, lotados na TI, com o patrimônio
+    gerado em sequência."""
+
+    LIMITE = 500
+
+    quantidade = forms.IntegerField(
+        min_value=1, max_value=LIMITE, initial=1, required=False, widget=forms.NumberInput(attrs={'class': 'form-control'}),
+    )
+    numeros_serie = forms.CharField(
+        label='Números de série (opcional)', required=False,
+        widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 5, 'placeholder': 'Um por linha'}),
+    )
 
     class Meta:
         model = Ativo
@@ -96,16 +111,40 @@ class AtivoCadastroForm(MarcaModeloFormMixin):
             'tipo': forms.Select(attrs={'class': 'form-select'}),
         }
 
-    field_order = ['marca', 'modelo', 'tipo']
+    field_order = ['marca', 'modelo', 'tipo', 'quantidade', 'numeros_serie']
+
+    def clean_quantidade(self):
+        return self.cleaned_data['quantidade'] or 1
+
+    def clean_numeros_serie(self):
+        series = [linha.strip() for linha in self.cleaned_data['numeros_serie'].splitlines() if linha.strip()]
+        longos = [s for s in series if len(s) > 60]
+        if longos:
+            raise forms.ValidationError(f'Número de série longo demais: {longos[0][:60]}…')
+        repetidos = {s for s in series if series.count(s) > 1} | set(
+            Ativo.objects.filter(numero_serie__in=series).values_list('numero_serie', flat=True)
+        )
+        if repetidos:
+            raise forms.ValidationError(f'Já usados ou repetidos: {", ".join(sorted(repetidos))}.')
+        return series
+
+    def clean(self):
+        dados = super().clean()
+        series, quantidade = dados.get('numeros_serie'), dados.get('quantidade')
+        if series and quantidade and len(series) != quantidade:
+            self.add_error('numeros_serie', f'{len(series)} números de série para {quantidade} ativos.')
+        return dados
 
 
 class AtivoEditarForm(MarcaModeloFormMixin):
-    field_order = ['marca', 'modelo', 'tipo', 'status', 'setor', 'funcionario']
+    field_order = ['marca', 'modelo', 'tipo', 'numero_serie', 'hostname', 'status', 'setor', 'funcionario']
 
     class Meta:
         model = Ativo
-        fields = ['tipo', 'status', 'setor', 'funcionario']
+        fields = ['tipo', 'numero_serie', 'hostname', 'status', 'setor', 'funcionario']
         widgets = {
+            'numero_serie': forms.TextInput(attrs={'class': 'form-control'}),
+            'hostname': forms.TextInput(attrs={'class': 'form-control'}),
             'tipo': forms.Select(attrs={'class': 'form-select'}),
             'status': forms.Select(attrs={'class': 'form-select'}),
             'setor': forms.Select(attrs={'class': 'form-select'}),

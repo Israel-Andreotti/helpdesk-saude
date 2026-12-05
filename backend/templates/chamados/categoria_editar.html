@@ -1,26 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Editar categoria
-<script>
-// Nomes das subcategorias: salva quando o valor muda (ao sair do campo ou Enter); Esc restaura o original.
-document.querySelectorAll('.hd-input-discreto[data-original]').forEach(function (campo) {
-    campo.addEventListener('change', function () {
-        var nome = campo.value.trim();
-        if (!nome || nome === campo.dataset.original) { campo.value = campo.dataset.original; return; }
-        campo.form.submit();
-    });
-    campo.addEventListener('keydown', function (evento) {
-        if (evento.key === 'Escape') { campo.value = campo.dataset.original; campo.blur(); }
-    });
-});
-
-document.addEventListener('DOMContentLoaded', function () {
-    if (!window.bootstrap) return;
-    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) {
-        bootstrap.Tooltip.getOrCreateInstance(el);
-    });
-});
-</script>
-{% endblock %}
+{% block title %}Editar categoria{% endblock %}
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-7">
@@ -63,6 +42,13 @@ document.addEventListener('DOMContentLoaded', function () {
                             {% endfor %}
                         </select>
                     </form>
+                    {% if sub.tipo == 'requisicao' %}
+                    <form method="post" action="{% url 'chamados:subcategoria_emprestimo' sub.pk %}" class="m-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-sm {% if sub.emprestimo %}btn-primary{% else %}btn-outline-secondary{% endif %}" aria-pressed="{{ sub.emprestimo|yesno:'true,false' }}"
+                                aria-label="Empréstimo: {{ sub.nome }}" data-bs-toggle="tooltip" data-bs-title="Empréstimo: pede data de devolução"><i class="bi bi-calendar-check"></i></button>
+                    </form>
+                    {% endif %}
                     <form method="post" action="{% url 'chamados:subcategoria_prioridade' sub.pk %}" class="m-0">
                         {% csrf_token %}
                         <select name="prioridade" class="form-select form-select-sm" style="width: auto;"

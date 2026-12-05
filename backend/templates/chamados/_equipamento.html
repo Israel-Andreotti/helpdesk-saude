@@ -1,0 +1,66 @@
+{# Equipamento do chamado (só a equipe): busca e vínculo, card com as ações e movimentações. #}
+<div class="hd-lateral-secao" id="equipamento">
+    <h2 class="hd-lateral-rotulo"><i class="bi bi-pc-display" aria-hidden="true"></i> Equipamento</h2>
+    {% if chamado.ativo %}
+    {% with ativo=chamado.ativo %}
+    <div class="d-flex justify-content-between align-items-start gap-2">
+        <a href="{% url 'ativos:historico' ativo.pk %}" class="fw-semibold text-decoration-none">{{ ativo.marca }} {{ ativo.modelo }}</a>
+        {% include 'ativos/_status.html' %}
+    </div>
+    <div class="small text-muted-hd">{{ ativo.get_tipo_display }} &middot; {% include 'ativos/_lotacao.html' %}</div>
+    <dl class="hd-lateral-dados small mt-2 mb-0">
+        <div><dt>Patrimônio</dt><dd>{{ ativo.patrimonio }}</dd></div>
+        <div><dt>Nº de série</dt><dd>{{ ativo.numero_serie|default:'—' }}</dd></div>
+    </dl>
+    {% if outros_chamados_ativo %}
+    <div class="small text-danger mt-2">Aparece em {{ outros_chamados_ativo }} outro{{ outros_chamados_ativo|pluralize }} chamado{{ outros_chamados_ativo|pluralize }}</div>
+    {% endif %}
+    {% if pode_interagir %}
+    <div class="d-flex flex-wrap gap-2 mt-2">
+        {% if not ativo.tem_movimentacao_pendente %}
+        <button type="button" class="btn btn-sm btn-outline-secondary hd-acao-secundaria" data-bs-toggle="modal" data-bs-target="#movimentarModal">Movimentar</button>
+        {% if ativo.funcionario_id or ativo.setor_id and ativo.setor.nome != 'TI' %}
+        <button type="button" class="btn btn-sm btn-outline-secondary hd-acao-secundaria" data-bs-toggle="modal" data-bs-target="#substituirModal">Substituir</button>
+        {% endif %}
+        {% endif %}
+        <form method="post" action="{% url 'chamados:informar_ativo' chamado.pk %}" class="m-0">
+            {% csrf_token %}
+            <button type="submit" name="remover" value="1" class="btn btn-sm btn-link text-muted-hd text-decoration-none px-0">Desvincular</button>
+        </form>
+    </div>
+    {% endif %}
+    {% endwith %}
+    {% elif pode_interagir %}
+    <form method="post" action="{% url 'chamados:informar_ativo' chamado.pk %}" class="m-0">
+        {% csrf_token %}
+        <select name="ativo" id="vincularAtivo" data-busca-ativo="{% url 'chamados:buscar_ativo' chamado.pk %}" data-enviar
+                placeholder="Patrimônio, série, modelo ou setor" aria-label="Buscar equipamento"></select>
+    </form>
+    {% else %}
+    <div class="small text-muted-hd">Nenhum equipamento informado.</div>
+    {% endif %}
+
+    {% for message in messages %}{% if 'equipamento' in message.extra_tags %}
+    <div class="small text-danger mt-2" role="alert"><i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ message }}</div>
+    {% endif %}{% endfor %}
+
+    {% if movimentacoes_pendentes %}
+    <h3 class="hd-lateral-rotulo mt-3">Ao encerrar</h3>
+    {% for mov in movimentacoes_pendentes %}
+    <div class="hd-equipamento small{% if not forloop.first %} mt-2{% endif %}">
+        {% include 'ativos/_movimentacao.html' %}
+        {% if pode_interagir %}
+        <form method="post" action="{% url 'chamados:cancelar_movimentacao' chamado.pk mov.pk %}" class="m-0">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-link text-muted-hd p-0" title="Cancelar" aria-label="Cancelar a movimentação de {{ mov.ativo }}"><i class="bi bi-x-lg"></i></button>
+        </form>
+        {% endif %}
+    </div>
+    {% endfor %}
+    {% elif chamado.encerrado and movimentacoes_efetivadas %}
+    <h3 class="hd-lateral-rotulo mt-3">Movimentado no encerramento</h3>
+    {% for mov in movimentacoes_efetivadas %}
+    <div class="small{% if not forloop.first %} mt-2{% endif %}">{% include 'ativos/_movimentacao.html' %}</div>
+    {% endfor %}
+    {% endif %}
+</div>

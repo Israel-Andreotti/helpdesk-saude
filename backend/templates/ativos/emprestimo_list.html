@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% block title %}Empréstimos{% endblock %}
+{% block content %}
+<div class="container-xl px-0">
+<a href="{% url 'ativos:list' %}" class="text-decoration-none small text-muted-hd"><i class="bi bi-arrow-left"></i> Ativos</a>
+<h1 class="h3 mt-1 mb-3"><i class="bi bi-calendar-check"></i> Empréstimos</h1>
+
+<div class="hd-card p-0 table-responsive">
+    <table class="table hd-table hd-lista align-middle mb-0">
+        <thead>
+            <tr>
+                <th class="ps-3">Equipamento</th>
+                <th>Com quem</th>
+                <th>Chamado</th>
+                <th>Entregue por</th>
+                <th>Devolver até</th>
+                <th class="pe-3"><span class="visually-hidden">Ações</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for emp in emprestimos %}
+            <tr>
+                <td class="ps-3"><a href="{% url 'ativos:historico' emp.ativo_id %}" class="fw-semibold text-decoration-none">{{ emp.ativo }}</a></td>
+                <td>{% include 'ativos/_lotacao.html' with ativo=emp.ativo %}</td>
+                <td class="text-nowrap">{% if emp.chamado %}<a href="{% url 'chamados:detail' emp.chamado_id %}">{{ emp.chamado.codigo }}</a>{% else %}—{% endif %}</td>
+                <td>{{ emp.realizado_por.get_full_name|default:emp.realizado_por.username }}</td>
+                <td class="text-nowrap">
+                    {{ emp.devolver_ate|date:'d/m/Y' }}
+                    {% if emp.dias_atraso %}<div class="small text-danger fw-semibold">Atrasado há {{ emp.dias_atraso }} dia{{ emp.dias_atraso|pluralize }}</div>{% endif %}
+                </td>
+                <td class="pe-3">
+                    <div class="d-flex gap-2 justify-content-end">
+                        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-emprestimo="{{ emp.ativo }}" data-bs-toggle="modal" data-bs-target="#prorrogarModal"
+                                data-url="{% url 'ativos:emprestimo_prorrogar' emp.pk %}" data-data="{{ emp.devolver_ate|date:'Y-m-d' }}">Mudar data</button>
+                        <button type="button" class="btn btn-sm btn-primary text-nowrap" data-emprestimo="{{ emp.ativo }}" data-bs-toggle="modal" data-bs-target="#devolverModal"
+                                data-url="{% url 'ativos:emprestimo_devolver' emp.pk %}">Registrar devolução</button>
+                    </div>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" class="text-center text-muted-hd py-5">Nenhum equipamento emprestado.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+</div>
+
+{% include 'ativos/_emprestimo_modal.html' with id='devolverModal' titulo='Registrar devolução' botao='Registrar' form=devolver_form %}
+{% include 'ativos/_emprestimo_modal.html' with id='prorrogarModal' titulo='Mudar data de devolução' botao='Salvar' form=prorrogar_form %}
+<script>
+// Um modal de cada para a lista toda: o botão da linha diz qual empréstimo é.
+document.querySelectorAll('[data-emprestimo]').forEach(function (botao) {
+    botao.addEventListener('click', function () {
+        var form = document.querySelector(botao.dataset.bsTarget + ' form');
+        form.action = botao.dataset.url;
+        form.querySelector('[data-nome]').textContent = botao.dataset.emprestimo;
+        if (form.elements.devolver_ate) form.elements.devolver_ate.value = botao.dataset.data;
+    });
+});
+</script>
+{% endblock %}

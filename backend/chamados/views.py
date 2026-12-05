@@ -14,7 +14,7 @@ from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views.generic import CreateView, DetailView, ListView, UpdateView, View
 
-from ativos.models import Ativo, MovimentacaoAtivo
+from ativos.models import MovimentacaoAtivo
 from core.mixins import AdministradorRequiredMixin, AtendenteRequiredMixin, BuscaObrigatoriaMixin
 from usuarios.ativacao import gerar_link_ativacao
 from usuarios.models import Setor, Usuario, padronizar_nome
@@ -22,9 +22,11 @@ from usuarios.models import Setor, Usuario, padronizar_nome
 from .forms import (
     CategoriaForm,
     ChamadoCreateForm,
+    MovimentarAtivoForm,
     ProcedimentoEntryForm,
     SLAPrioridadeForm,
     SubcategoriaForm,
+    SubstituirAtivoForm,
 )
 from .models import (
     PREFIXO_CODIGO, Categoria, Chamado, EventoChamado, Impacto, Prioridade, ProcedimentoEntry, SLAPrioridade,
@@ -49,6 +51,18 @@ class ChamadoEditavelMixin:
         chamado = get_object_or_404(Chamado, pk=kwargs['pk'])
         if chamado.encerrado:
             messages.error(request, 'Este chamado já foi fechado e não pode mais ser alterado.')
+            return redirect('chamados:detail', pk=chamado.pk)
+        return super().dispatch(request, *args, **kwargs)
+
+
+class ChamadoResponsavelMixin(ChamadoEditavelMixin):
+    """Só o técnico responsável interage com o chamado (registrar, pôr em espera, encerrar...). Para os
+    demais restam assumir e atribuir/reatribuir, que usam só o ChamadoEditavelMixin."""
+
+    def dispatch(self, request, *args, **kwargs):
+        chamado = get_object_or_404(Chamado.objects.select_related('atendente'), pk=kwargs['pk'])
+        if not chamado.encerrado and chamado.atendente_id != request.user.pk:
+            messages.error(request, chamado.motivo_nao_interagir())
             return redirect('chamados:detail', pk=chamado.pk)
         return super().dispatch(request, *args, **kwargs)
 
@@ -271,6 +285,9 @@ class ChamadoListView(LoginRequiredMixin, ListView):
                 ).order_by('sla_pausado_em')
             )
             context['fechados_para_avaliar'] = list(Chamado.fechados_para_avaliar(usuario))
+            context['emprestimos_a_devolver'] = list(
+                MovimentacaoAtivo.emprestimos_a_devolver(usuario).select_related('ativo__modelo__marca')
+            )
             context['acessos_prontos'] = list(SolicitacaoUsuario.links_prontos(usuario))
             context['prazo_reabertura'] = Chamado.prazo_reabertura_display()
         # O solicitante sempre vê as colunas padrão; só a equipe personaliza.
@@ -302,7 +319,7 @@ class ChamadoColunasFilaView(AtendenteRequiredMixin, View):
         return JsonResponse({'colunas': colunas_fila(usuario)})
 
 
-class ChamadoNovoLinkAtivacaoView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
+class ChamadoNovoLinkAtivacaoView(AtendenteRequiredMixin, ChamadoResponsavelMixin, View):
     """Pedido de novo usuário: gera um novo link de ativação (ex.: o anterior expirou). O link antigo
     deixa de valer na hora."""
 
@@ -320,7 +337,7 @@ class ChamadoNovoLinkAtivacaoView(AtendenteRequiredMixin, ChamadoEditavelMixin, 
             solicitacao.save(update_fields=['link_ativacao', 'link_gerado_em'])
             chamado.registrar_evento(
                 EventoChamado.Tipo.USUARIO_CRIADO, request.user,
-                f'Gerou um novo link de ativação para "{solicitacao.usuario.username}" (o anterior deixou de valer).',
+                f'Gerou um novo link de ativação para {solicitacao.usuario.get_full_name()} (o anterior deixou de valer).',
             )
             messages.success(request, 'Novo link de ativação gerado. O gestor já pode copiá-lo no chamado.')
         return redirect('chamados:detail', pk=pk)
@@ -395,6 +412,8 @@ class ChamadoDetailView(LoginRequiredMixin, DetailView):
         context = super().get_context_data(**kwargs)
         context['pode_gerenciar'] = self.request.user.is_authenticated and not self.request.user.is_solicitante()
         context['pode_editar'] = context['pode_gerenciar'] and not self.object.encerrado
+        # Só o responsável interage; os demais técnicos podem assumir ou atribuir/reatribuir.
+        context['pode_interagir'] = context['pode_editar'] and self.object.atendente_id == self.request.user.pk
         # Pedido de novo usuário: dados do funcionário e o link de ativação (visível ao gestor e à equipe).
         solicitacao = SolicitacaoUsuario.objects.select_related('usuario', 'setor').filter(chamado=self.object).first()
         context['solicitacao_usuario'] = solicitacao
@@ -419,13 +438,31 @@ class ChamadoDetailView(LoginRequiredMixin, DetailView):
             context['tecnicos'] = Usuario.objects.filter(
                 perfil__in=[Usuario.Perfil.ATENDENTE, Usuario.Perfil.ADMINISTRADOR], is_active=True
             ).order_by('first_name', 'username')
-            context['movimentacoes_pendentes'] = self.object.movimentacoes_ativo.filter(
-                status=MovimentacaoAtivo.Status.PENDENTE
-            ).select_related('ativo', 'setor_destino', 'funcionario_destino')
-            context['movimentacoes_efetivadas'] = self.object.movimentacoes_ativo.filter(
-                status=MovimentacaoAtivo.Status.EFETIVADA
-            ).select_related('ativo', 'setor_origem', 'setor_destino', 'funcionario_origem', 'funcionario_destino')
-            context['funcionarios_atribuiveis'] = funcionarios_atribuiveis(self.object.setor)
+            # Numa troca, aparece só a entrega, que já diz qual equipamento ela substitui.
+            movimentacoes = self.object.movimentacoes_ativo.filter(substituida_por=None).select_related(
+                'ativo__modelo__marca', 'substitui__ativo__modelo__marca',
+                'setor_origem', 'setor_destino', 'funcionario_origem', 'funcionario_destino',
+            )
+            context['movimentacoes_pendentes'] = movimentacoes.filter(status=MovimentacaoAtivo.Status.PENDENTE)
+            context['movimentacoes_efetivadas'] = movimentacoes.filter(status=MovimentacaoAtivo.Status.EFETIVADA)
+            if self.object.ativo_id:
+                self.object.ativo.emprestado_ate = MovimentacaoAtivo.emprestimos().filter(
+                    ativo=self.object.ativo_id
+                ).values_list('devolver_ate', flat=True).first()
+                context['outros_chamados_ativo'] = Chamado.objects.filter(
+                    ativo_id=self.object.ativo_id
+                ).exclude(pk=self.object.pk).count()
+            if context['pode_interagir'] and self.object.ativo_id:
+                # Destino sugerido: o setor do chamado, a não ser que o equipamento já esteja lá.
+                setor = self.object.setor_id if self.object.setor_id != self.object.ativo.setor_id else None
+                inicial = {'setor': setor}
+                if self.object.devolver_ate:  # pedido de empréstimo: já vem preenchido
+                    inicial.update(
+                        tipo=MovimentacaoAtivo.Tipo.EMPRESTIMO, funcionario=self.object.solicitante_id,
+                        devolver_ate=self.object.devolver_ate, observacao='Empréstimo pedido no chamado',
+                    )
+                context['movimentar_form'] = MovimentarAtivoForm(auto_id='mov_%s', initial=inicial)
+                context['substituir_form'] = SubstituirAtivoForm(auto_id='sub_%s')
         else:
             # Solicitante vê procedimentos públicos e as próprias respostas, nunca as notas internas.
             context['procedimentos'] = self.object.procedimentos.exclude(
@@ -442,12 +479,10 @@ class ChamadoDetailView(LoginRequiredMixin, DetailView):
                 ).select_related('autor').last()
 
         # Linha do tempo: procedimentos (conteúdo) + eventos do ciclo de vida, em ordem cronológica.
-        # A abertura vira o cabeçalho da descrição (primeira mensagem), não um item separado.
+        # A abertura não vira item: o relato do solicitante ("abriu o chamado") já ocupa esse lugar.
         eventos = list(self.object.eventos.select_related('autor'))
         if not context['pode_gerenciar']:
             eventos = [e for e in eventos if e.publico]
-        aberturas = [e for e in eventos if e.tipo == EventoChamado.Tipo.ABERTURA]
-        context['evento_abertura'] = aberturas[0] if aberturas else None
         itens = [('procedimento', p) for p in context['procedimentos']]
         itens += [('evento', e) for e in eventos if e.tipo != EventoChamado.Tipo.ABERTURA]
         # Momento em que o prazo de SLA venceu, como marco na linha do tempo.
@@ -456,8 +491,9 @@ class ChamadoDetailView(LoginRequiredMixin, DetailView):
             # Se venceu esperando um fornecedor, o item diz qual (o SLA não pausa nessa espera).
             na_espera = self.object.sla_vencido_aguardando_fornecedor
             itens.append(('sla_vencido', {'criado_em': vencido_em, 'fornecedor': na_espera[0] if na_espera else ''}))
+        # Ordem cronológica; no empate de horário (registros no mesmo instante), a ordem de criação (pk).
         context['linha_do_tempo'] = sorted(itens, key=lambda item: (
-            item[1]['criado_em'] if isinstance(item[1], dict) else item[1].criado_em
+            (item[1]['criado_em'], 0) if isinstance(item[1], dict) else (item[1].criado_em, item[1].pk)
         ))
         return context
 
@@ -521,7 +557,7 @@ class ChamadoPegarView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
         return redirect('chamados:detail', pk=pk)
 
 
-class ProcedimentoEntryCreateView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
+class ProcedimentoEntryCreateView(AtendenteRequiredMixin, ChamadoResponsavelMixin, View):
     def post(self, request, pk):
         chamado = get_object_or_404(Chamado, pk=pk)
         form = ProcedimentoEntryForm(request.POST)
@@ -539,18 +575,15 @@ class ProcedimentoEntryCreateView(AtendenteRequiredMixin, ChamadoEditavelMixin, 
         return redirect('chamados:detail', pk=pk)
 
 
-class ChamadoFecharView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
+class ChamadoFecharView(AtendenteRequiredMixin, ChamadoResponsavelMixin, View):
     """Técnico terminou o atendimento e encerra o chamado, registrando (obrigatório) as anotações de
-    encerramento — o que foi feito —, públicas para o solicitante. Ele ainda pode reabri-lo durante
+    encerramento — o que foi feito —, públicas para o solicitante. As movimentações de
+    equipamento pendentes são efetivadas junto. O solicitante ainda pode reabri-lo durante
     Chamado.DIAS_REABERTURA dias e avaliar o atendimento."""
 
     @transaction.atomic
     def post(self, request, pk):
         chamado = get_object_or_404(Chamado, pk=pk)
-        # Todo chamado fechado tem um responsável: sem técnico atribuído, não encerra.
-        if not chamado.atendente_id:
-            messages.error(request, 'Atribua o chamado a um técnico antes de encerrá-lo.')
-            return redirect('chamados:detail', pk=pk)
         notas = (request.POST.get('notas') or '').strip()
         if not notas:
             messages.error(request, 'Escreva as anotações de encerramento (o que foi feito) para encerrar o chamado.')
@@ -567,6 +600,8 @@ class ChamadoFecharView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
         efetivadas = 0
         for movimentacao in pendentes:
             movimentacao.efetivar()
+            if movimentacao.devolver_ate:
+                Chamado.objects.filter(pk=pk).update(devolver_ate=movimentacao.devolver_ate)
             chamado.registrar_evento(
                 EventoChamado.Tipo.MOVIMENTACAO, request.user,
                 f'Efetivou a movimentação de {movimentacao.ativo}: {movimentacao.origem_display} → '
@@ -680,7 +715,7 @@ class ChamadoReabrirView(LoginRequiredMixin, View):
         return redirect('chamados:detail', pk=pk)
 
 
-class ChamadoAguardarSolicitanteView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
+class ChamadoAguardarSolicitanteView(AtendenteRequiredMixin, ChamadoResponsavelMixin, View):
     """Coloca o chamado em "aguardando solicitante": exige uma mensagem pública dizendo o que
     falta (o solicitante vê) e pausa o SLA até o atendimento ser retomado."""
 
@@ -699,8 +734,6 @@ class ChamadoAguardarSolicitanteView(AtendenteRequiredMixin, ChamadoEditavelMixi
         ProcedimentoEntry.objects.create(
             chamado=chamado, autor=request.user, tipo=ProcedimentoEntry.Tipo.PUBLICO, texto=texto
         )
-        if not chamado.atendente_id:
-            chamado.atribuir(request.user)
         chamado.registrar_primeira_resposta()
         chamado.pediu_info = True
         chamado.status = Chamado.Status.AGUARDANDO_SOLICITANTE
@@ -713,7 +746,7 @@ class ChamadoAguardarSolicitanteView(AtendenteRequiredMixin, ChamadoEditavelMixi
         return redirect('chamados:detail', pk=pk)
 
 
-class ChamadoAguardarFornecedorView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
+class ChamadoAguardarFornecedorView(AtendenteRequiredMixin, ChamadoResponsavelMixin, View):
     """Coloca o chamado em "aguardando fornecedor" (operadora, fabricante, prestador). Fornecedor e
     motivo são obrigatórios, o protocolo externo é opcional. O SLA continua contando: o fornecedor
     faz parte da entrega da TI. O evento (público) diz só o fornecedor; motivo e protocolo vão numa
@@ -733,8 +766,6 @@ class ChamadoAguardarFornecedorView(AtendenteRequiredMixin, ChamadoEditavelMixin
             messages.error(request, 'Informe o fornecedor e o motivo da espera.')
             return redirect('chamados:detail', pk=pk)
 
-        if not chamado.atendente_id:
-            chamado.atribuir(request.user)
         chamado.aguardar_fornecedor(fornecedor, protocolo)
         chamado.save()
         nota = f'Aguardando o fornecedor {fornecedor}'
@@ -752,7 +783,7 @@ class ChamadoAguardarFornecedorView(AtendenteRequiredMixin, ChamadoEditavelMixin
         return redirect('chamados:detail', pk=pk)
 
 
-class ChamadoRetomarView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
+class ChamadoRetomarView(AtendenteRequiredMixin, ChamadoResponsavelMixin, View):
     """Técnico encerra a espera (pelo solicitante ou por um fornecedor) e volta para "em andamento".
     Se a espera era do solicitante, o SLA volta a contar com o prazo estendido pela pausa."""
 
@@ -804,83 +835,6 @@ class ChamadoResponderView(LoginRequiredMixin, ChamadoEditavelMixin, View):
         return redirect('chamados:detail', pk=pk)
 
 
-def validar_movimentacao_ativo(chamado, patrimonio, funcionario_id=None):
-    """Regra única da movimentação via chamado, usada tanto na verificação ao vivo quanto no registro.
-
-    Com funcionário informado: ativo disponível na TI -> atribuído ao funcionário (ex.: notebook, celular).
-    Sem funcionário:
-    - ativo lotado na TI -> entrada no setor do chamado.
-    - ativo lotado no setor do chamado, ou atribuído a um funcionário -> devolvido à TI.
-    Retorna (ativo, setor_destino, funcionario_destino, erro); `erro` é None quando é permitida."""
-    if not patrimonio:
-        return None, None, None, 'Informe o número de patrimônio do ativo.'
-
-    ativo = Ativo.objects.select_related('setor', 'funcionario').filter(patrimonio__iexact=patrimonio).first()
-    if not ativo:
-        return None, None, None, f'Nenhum ativo encontrado com o patrimônio "{patrimonio}".'
-
-    pendente = ativo.movimentacao_pendente
-    if pendente:
-        if pendente.chamado_id == chamado.pk:
-            onde = 'neste chamado'
-        elif pendente.chamado:
-            onde = f'no chamado {pendente.chamado.codigo}'
-        else:
-            onde = 'em outro chamado'
-        return ativo, None, None, (
-            f'O ativo "{ativo}" já tem uma movimentação pendente {onde}, aguardando o fechamento dele.'
-        )
-
-    setor_ti = Setor.objects.filter(nome='TI').first()
-    if not setor_ti:
-        return ativo, None, None, 'Setor "TI" não está cadastrado no sistema.'
-
-    if ativo.funcionario_id:
-        lotacao = f'atribuído a {ativo.funcionario.get_full_name() or ativo.funcionario.username}'
-    elif ativo.setor_id:
-        lotacao = f'lotado em {ativo.setor}'
-    else:
-        lotacao = 'sem lotação'
-
-    if funcionario_id:
-        funcionario = (
-            funcionarios_atribuiveis(chamado.setor).filter(pk=funcionario_id).first()
-            if str(funcionario_id).isdigit() else None
-        )
-        if not funcionario:
-            return ativo, None, None, f'Selecione na lista um funcionário lotado em {chamado.setor}.'
-        if ativo.funcionario_id or ativo.setor_id != setor_ti.pk:
-            return ativo, None, None, (
-                f'O ativo "{ativo}" está {lotacao}. Para atribuir a um funcionário, ele precisa estar '
-                'disponível na TI — devolva-o à TI primeiro.'
-            )
-        return ativo, None, funcionario, None
-
-    if ativo.funcionario_id:
-        return ativo, setor_ti, None, None
-    if ativo.setor_id == chamado.setor_id:
-        return ativo, setor_ti, None, None
-    if ativo.setor_id == setor_ti.pk:
-        return ativo, chamado.setor, None, None
-    return ativo, None, None, (
-        f'O ativo "{ativo}" está {lotacao}, não é possível movimentar por este chamado.'
-    )
-
-
-def funcionarios_atribuiveis(setor):
-    """Usuários que podem receber um ativo atribuído por um chamado: só os lotados no setor do
-    chamado (ativos e visíveis no sistema)."""
-    return Usuario.objects.filter(setor=setor, is_active=True, super_admin=False).order_by(
-        'first_name', 'last_name', 'username'
-    )
-
-
-def destino_display(setor, funcionario):
-    if funcionario:
-        return f'{funcionario.get_full_name() or funcionario.username} (funcionário)'
-    return str(setor)
-
-
 class ChamadoFilaVersaoView(AtendenteRequiredMixin, View):
     """JSON consultado pela página da fila para saber se precisa recarregar."""
 
@@ -910,72 +864,6 @@ class ChamadoNotificacoesView(AtendenteRequiredMixin, View):
                 for ch in chamados[:10]
             ],
         })
-
-
-class ChamadoVerificarAtivoView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
-    """Verificação ao vivo (JSON) do patrimônio digitado, antes de registrar a movimentação."""
-
-    def get(self, request, pk):
-        chamado = get_object_or_404(Chamado, pk=pk)
-        ativo, setor, funcionario, erro = validar_movimentacao_ativo(
-            chamado, request.GET.get('patrimonio', '').strip(), request.GET.get('funcionario', '').strip()
-        )
-        if erro:
-            resposta = {'ok': False, 'mensagem': erro}
-            # Movimentação pendente em outro chamado: link para o técnico abrir esse chamado.
-            pendente = ativo.movimentacao_pendente if ativo else None
-            if pendente and pendente.chamado_id and pendente.chamado_id != chamado.pk:
-                resposta['link'] = {
-                    'url': reverse('chamados:detail', args=[pendente.chamado_id]),
-                    'texto': f'Abrir {pendente.chamado.codigo}',
-                }
-            return JsonResponse(resposta)
-        if ativo.funcionario_id:
-            # Devolução: deixa claro que o vínculo com a pessoa será desfeito.
-            nome = ativo.funcionario.get_full_name() or ativo.funcionario.username
-            mensagem = f'{ativo} será desatribuído de {nome} e devolvido à {setor}.'
-        else:
-            mensagem = f'{ativo} — {ativo.lotacao_display} → {destino_display(setor, funcionario)}.'
-        return JsonResponse({'ok': True, 'mensagem': f'{mensagem} Será efetivada ao encerrar o chamado.'})
-
-
-class ChamadoMovimentarAtivoView(AtendenteRequiredMixin, ChamadoEditavelMixin, View):
-    """Registra a movimentação como PENDENTE a partir só do número de patrimônio (regra em
-    validar_movimentacao_ativo). Nada muda de fato até o chamado ser fechado (ver ChamadoFecharView)."""
-
-    def post(self, request, pk):
-        chamado = get_object_or_404(Chamado, pk=pk)
-        ativo, setor, funcionario, erro = validar_movimentacao_ativo(
-            chamado, request.POST.get('patrimonio', '').strip(), request.POST.get('funcionario', '').strip()
-        )
-        if erro:
-            messages.error(request, erro)
-            return redirect('chamados:detail', pk=pk)
-
-        MovimentacaoAtivo.objects.create(
-            ativo=ativo,
-            chamado=chamado,
-            setor_origem=ativo.setor,
-            funcionario_origem=ativo.funcionario,
-            setor_destino=setor,
-            funcionario_destino=funcionario,
-            realizado_por=request.user,
-            status=MovimentacaoAtivo.Status.PENDENTE,
-        )
-        desatribuir = ''
-        if ativo.funcionario_id:
-            desatribuir = f' (será desatribuído de {ativo.funcionario.get_full_name() or ativo.funcionario.username})'
-        chamado.registrar_evento(
-            EventoChamado.Tipo.MOVIMENTACAO, request.user,
-            f'Registrou a movimentação de {ativo} para {destino_display(setor, funcionario)} (pendente até o fechamento).',
-            publico=False,
-        )
-        messages.success(
-            request,
-            f'Movimentação de "{ativo}" para {destino_display(setor, funcionario)}{desatribuir} registrada como '
-            'pendente — só será efetivada quando este chamado for fechado.',
-        )
-        return redirect('chamados:detail', pk=pk)
 
 
 class CatalogoServicosView(AtendenteRequiredMixin, ListView):
@@ -1126,11 +1014,25 @@ class SubcategoriaTipoView(AdministradorRequiredMixin, View):
             messages.error(request, 'Tipo inválido.')
         elif tipo != subcategoria.tipo:
             subcategoria.tipo = tipo
-            subcategoria.save(update_fields=['tipo'])
+            subcategoria.emprestimo = subcategoria.emprestimo and tipo == TipoChamado.REQUISICAO
+            subcategoria.save(update_fields=['tipo', 'emprestimo'])
             messages.success(
                 request,
                 f'"{subcategoria.nome}" agora é {subcategoria.get_tipo_display().lower()} (vale para os próximos chamados).',
             )
+        return redirect('chamados:categoria_editar', pk=subcategoria.categoria_id)
+
+
+class SubcategoriaEmprestimoView(AdministradorRequiredMixin, View):
+    """Liga/desliga o empréstimo: o solicitante passa a informar a data de devolução ao abrir o chamado."""
+
+    def post(self, request, pk):
+        subcategoria = get_object_or_404(Subcategoria, pk=pk)
+        subcategoria.emprestimo = subcategoria.tipo == TipoChamado.REQUISICAO and not subcategoria.emprestimo
+        subcategoria.save(update_fields=['emprestimo'])
+        messages.success(
+            request, f'"{subcategoria.nome}" {"agora pede" if subcategoria.emprestimo else "não pede mais"} data de devolução.'
+        )
         return redirect('chamados:categoria_editar', pk=subcategoria.categoria_id)
 
 

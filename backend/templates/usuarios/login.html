@@ -13,7 +13,7 @@
                 <div class="alert alert-danger py-2">{{ form.non_field_errors }}</div>
                 {% endif %}
                 <div class="mb-3">
-                    <label class="form-label" for="{{ form.username.id_for_label }}">Usuário</label>
+                    <label class="form-label" for="{{ form.username.id_for_label }}">Matrícula</label>
                     {{ form.username }}
                 </div>
                 <div class="mb-3">
@@ -40,7 +40,7 @@
                         <span>
                             {{ u.get_full_name|default:u.username }}
                             {% if u.vip %}<span class="badge rounded-pill badge-vip"><i class="bi bi-star-fill"></i> VIP</span>{% endif %}
-                            <span class="d-block small text-muted-hd">{{ u.username }}{% if u.setor %} · {{ u.setor }}{% endif %}</span>
+                            <span class="d-block small text-muted-hd">{{ u.matricula }}{% if u.setor %} · {{ u.setor }}{% endif %}</span>
                         </span>
                         <i class="bi bi-box-arrow-in-right"></i>
                     </button>

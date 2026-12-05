@@ -12,7 +12,8 @@ class SetorAdmin(admin.ModelAdmin):
 
 @admin.register(Usuario)
 class UsuarioAdmin(UserAdmin):
-    fieldsets = UserAdmin.fieldsets + (
+    readonly_fields = ('matricula',)
+    fieldsets = ((None, {'fields': ('matricula', 'password')}),) + UserAdmin.fieldsets[1:] + (
         ('Perfil', {'fields': ('perfil', 'telefone', 'setor', 'vip')}),
         ('Superadministrador', {
             'fields': ('super_admin',),
@@ -23,5 +24,9 @@ class UsuarioAdmin(UserAdmin):
             ),
         }),
     )
-    list_display = ('username', 'email', 'telefone', 'setor', 'first_name', 'last_name', 'perfil', 'super_admin', 'is_staff')
+    add_fieldsets = (
+        (None, {'fields': ('first_name', 'last_name', 'usable_password', 'password1', 'password2')}),
+    )
+    search_fields = UserAdmin.search_fields + ('matricula',)
+    list_display = ('matricula', 'email', 'telefone', 'setor', 'first_name', 'last_name', 'perfil', 'super_admin', 'is_staff')
     list_filter = UserAdmin.list_filter + ('perfil', 'setor', 'super_admin')

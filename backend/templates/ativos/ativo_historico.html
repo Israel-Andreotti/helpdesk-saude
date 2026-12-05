@@ -13,6 +13,8 @@
     <div class="d-flex flex-wrap gap-4">
         <div><div class="small text-muted-hd">Ativo</div><div class="fw-semibold">{{ ativo.marca }} {{ ativo.modelo }}</div></div>
         <div><div class="small text-muted-hd">Patrimônio</div><div class="fw-semibold">{{ ativo.patrimonio }}</div></div>
+        <div><div class="small text-muted-hd">Nº de série</div><div>{{ ativo.numero_serie|default:'—' }}</div></div>
+        <div><div class="small text-muted-hd">Hostname</div><div>{{ ativo.hostname|default:'—' }}</div></div>
         <div><div class="small text-muted-hd">Tipo</div><div>{{ ativo.get_tipo_display }}</div></div>
         <div><div class="small text-muted-hd">Situação</div><div>{{ ativo.get_status_display }}</div></div>
         <div><div class="small text-muted-hd">Lotação atual</div><div>{% include 'ativos/_lotacao.html' %}</div></div>
@@ -24,12 +26,12 @@
         <thead>
             <tr>
                 <th class="ps-3">Data/hora</th>
-                <th>Setor de origem</th>
-                <th>Setor de destino</th>
-                <th>Responsável anterior</th>
-                <th>Novo responsável</th>
-                <th>Executado por</th>
+                <th>Tipo</th>
+                <th>Origem</th>
+                <th>Destino</th>
                 <th>Motivo</th>
+                <th>Chamado</th>
+                <th>Executado por</th>
                 <th class="pe-3">Situação</th>
             </tr>
         </thead>
@@ -37,21 +39,17 @@
             {% for mov in movimentacoes %}
             <tr>
                 <td class="ps-3 text-nowrap">{{ mov.data_hora|date:'d/m/Y H:i' }}</td>
-                <td>{{ mov.setor_origem|default:'—' }}</td>
-                <td>{{ mov.setor_destino|default:'—' }}</td>
-                <td>{% if mov.funcionario_origem %}{{ mov.funcionario_origem.get_full_name|default:mov.funcionario_origem.username }}{% else %}—{% endif %}</td>
-                <td>{% if mov.funcionario_destino %}{{ mov.funcionario_destino.get_full_name|default:mov.funcionario_destino.username }}{% else %}—{% endif %}</td>
+                <td>{{ mov.tipo_rotulo }}{% if mov.devolver_ate %} até {{ mov.devolver_ate|date:'d/m/Y' }}{% endif %}</td>
+                <td>{{ mov.origem_display }}</td>
+                <td>{{ mov.destino_display }}</td>
+                <td>{{ mov.observacao|default:'—' }}</td>
+                <td class="text-nowrap">{% if mov.chamado %}<a href="{% url 'chamados:detail' mov.chamado.pk %}">{{ mov.chamado.codigo }}</a>{% else %}—{% endif %}</td>
                 <td>{{ mov.realizado_por.get_full_name|default:mov.realizado_por.username }}</td>
-                <td class="text-nowrap">
-                    {% if mov.chamado %}
-                    <a href="{% url 'chamados:detail' mov.chamado.pk %}">Chamado {{ mov.chamado.codigo }}</a>
-                    {% else %}
-                    Edição manual
-                    {% endif %}
-                </td>
                 <td class="pe-3">
                     {% if mov.status == 'pendente' %}
                     <span class="badge rounded-pill status-andamento" title="Será efetivada quando o chamado for fechado">Pendente</span>
+                    {% elif mov.status == 'cancelada' %}
+                    <span class="badge rounded-pill status-fechado">Cancelada</span>
                     {% else %}
                     <span class="badge rounded-pill status-resolvido">Efetivada</span>
                     {% endif %}

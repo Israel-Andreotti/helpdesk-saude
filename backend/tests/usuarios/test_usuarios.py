@@ -1,6 +1,9 @@
 """Usuários e setores: matrícula, superadministrador, senha temporária, troca obrigatória de senha,
 login por perfil, login rápido de testes e setor crítico."""
 
+from io import StringIO
+
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -42,23 +45,49 @@ class GestaoDeUsuariosTests(TestCase):
 
     def test_cadastro_gera_senha_temporaria_e_exige_troca(self):
         resposta = self.c.post(reverse('usuarios:cadastrar'), {
-            'username': 'novo.usuario', 'first_name': 'Novo', 'last_name': 'Usuário', 'email': 'novo@exemplo.com',
+            'nome_completo': 'Novo  da Silva Usuário', 'email': 'novo@exemplo.com',
             'telefone': '(11)98765-4321', 'perfil': 'solicitante', 'setor': criar_setor().pk,
         })
 
-        usuario = Usuario.objects.get(username='novo.usuario')
+        usuario = Usuario.objects.get(email='novo@exemplo.com')
         senha = resposta.context['senha_temporaria']
         self.assertTrue(usuario.check_password(senha))
         self.assertTrue(usuario.deve_trocar_senha)
         self.assertEqual(usuario.telefone, '11987654321')  # guardado só com dígitos
+        self.assertEqual(usuario.username, usuario.matricula)
+        self.assertEqual((usuario.first_name, usuario.last_name), ('Novo', 'da Silva Usuário'))
+
+    def test_entra_com_a_matricula_e_nao_com_o_username(self):
+        usuario = criar_tecnico(username='nome.antigo')
+        url = reverse('usuarios:login')
+
+        with self.assertLogs('axes'):
+            resposta = cliente().post(url, {'username': 'nome.antigo', 'password': SENHA})
+        self.assertContains(resposta, 'Matrícula ou senha incorreta.')
+        resposta = cliente().post(url, {'username': usuario.matricula, 'password': SENHA})
+        self.assertRedirects(resposta, reverse('chamados:list'))
+
+    def test_contas_pelo_django(self):
+        call_command('createsuperuser', matricula='100900', email='a@exemplo.com', interactive=False, stdout=StringIO())
+        admin = Usuario.objects.get(matricula='100900')
+        self.assertEqual((admin.username, admin.perfil), ('100900', 'administrador'))
+
+        c = cliente(admin)
+        c.post(reverse('admin:usuarios_usuario_add'), {
+            'first_name': 'Pelo', 'last_name': 'Admin', 'usable_password': 'true',
+            'password1': 'Senha-forte-2026', 'password2': 'Senha-forte-2026',
+        })
+        novo = Usuario.objects.get(first_name='Pelo')
+        self.assertEqual((novo.matricula, novo.username), ('100901', '100901'))
+        self.assertContains(c.get(reverse('admin:usuarios_usuario_change', args=[novo.pk])), '100901')
 
     def test_telefone_invalido(self):
         resposta = self.c.post(reverse('usuarios:cadastrar'), {
-            'username': 'x', 'first_name': 'X', 'last_name': 'Y', 'email': 'x@exemplo.com',
+            'nome_completo': 'X Y', 'email': 'x@exemplo.com',
             'telefone': '123', 'perfil': 'solicitante',
         })
 
-        self.assertFalse(Usuario.objects.filter(username='x').exists())
+        self.assertFalse(Usuario.objects.filter(email='x@exemplo.com').exists())
         self.assertContains(resposta, 'Telefone inválido')
 
     def test_resetar_senha(self):
@@ -114,7 +143,7 @@ class GestaoDeUsuariosTests(TestCase):
 @override_settings(LOGIN_RAPIDO=False)
 class LoginETrocaDeSenhaTests(TestCase):
     def login(self, usuario, senha=SENHA):
-        return cliente().post(reverse('usuarios:login'), {'username': usuario.username, 'password': senha})
+        return cliente().post(reverse('usuarios:login'), {'username': usuario.matricula, 'password': senha})
 
     def test_login_redireciona_conforme_o_perfil(self):
         self.assertRedirects(self.login(criar_tecnico()), reverse('chamados:list'), fetch_redirect_response=False)
@@ -145,7 +174,7 @@ class LoginETrocaDeSenhaTests(TestCase):
     def test_login_volta_para_a_pagina_pedida(self):
         resposta = cliente().post(
             reverse('usuarios:login') + '?next=' + reverse('ativos:list'),
-            {'username': criar_tecnico().username, 'password': SENHA},
+            {'username': criar_tecnico().matricula, 'password': SENHA},
         )
 
         self.assertRedirects(resposta, reverse('ativos:list'), fetch_redirect_response=False)

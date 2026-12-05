@@ -11,7 +11,7 @@ auditoria = logging.getLogger('usuarios.auditoria')
 
 
 def quem(usuario):
-    """Identificação de um usuário no log: login e id (ou "sistema" quando não há autor)."""
+    """Identificação de um usuário no log: matrícula e id (ou "sistema" quando não há autor)."""
     if usuario is None:
         return 'sistema'
-    return f'"{usuario.username}" (id {usuario.pk})'
+    return f'"{usuario.matricula}" (id {usuario.pk})'

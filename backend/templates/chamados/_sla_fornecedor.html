@@ -1,11 +1,10 @@
 {# Explica um SLA vencido/violado ligado à espera por fornecedor (o SLA não pausa nessa espera): #}
-{# por qual fornecedor venceu e quanto tempo o chamado passou aguardando fornecedores. #}
-{% load chamado_extras %}{% with espera=chamado.sla_vencido_aguardando_fornecedor tempo=chamado.tempo_total_aguardando_fornecedor %}
+{# por qual fornecedor venceu. #}
+{% with espera=chamado.sla_vencido_aguardando_fornecedor %}
 {% if espera %}
 <div class="hd-sla-caixa-motivo">
     <i class="bi bi-truck" aria-hidden="true"></i>
     <span>Venceu enquanto aguardava o fornecedor <strong>{{ espera.0 }}</strong>{% if pode_gerenciar and espera.1 %} (protocolo {{ espera.1 }}){% endif %}.</span>
 </div>
 {% endif %}
-{% if tempo %}<div class="hd-sla-caixa-sub">{{ tempo|duracao }} aguardando fornecedor no total.</div>{% endif %}
 {% endwith %}

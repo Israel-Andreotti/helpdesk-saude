@@ -35,13 +35,14 @@ nem frontend separado.
 - Cada técnico escolhe as **colunas da fila** (mostrar/ocultar e arrastar para reordenar); a escolha
   fica salva no usuário.
 - Fluxo: aberto → em andamento → (aguardando solicitante ou aguardando fornecedor) → fechado. Esperar
-  o solicitante pausa o SLA; esperar um fornecedor (com motivo e protocolo externo) não pausa. Só fecha chamado com técnico
-  responsável. Depois de fechado, o solicitante pode **reabrir** em até 1 dia (a tela mostra quanto
+  o solicitante pausa o SLA; esperar um fornecedor (com motivo e protocolo externo) não pausa. Só o técnico
+  responsável interage com o chamado. Depois de fechado, o solicitante pode **reabrir** em até 1 dia (a tela mostra quanto
   tempo falta) e **avaliar** o atendimento (1 a 5 estrelas, com comentário opcional).
-- Detalhe do chamado num painel só: à esquerda a descrição, as atividades (procedimentos, eventos e o
-  vencimento do SLA) numa caixa com rolagem própria e as mais recentes no topo, o campo de registro e
-  a movimentação de ativo; à direita o SLA em destaque ("Dentro do SLA" / "SLA violado" ao fechar),
-  o solicitante, datas, tempo de resolução e ações.
+- Detalhe do chamado num painel do tamanho da tela (a página não rola): no cabeçalho, quem atende e
+  todas as ações (assumir/encerrar, colocar em espera, atribuir); à esquerda o SLA em destaque
+  ("Dentro do SLA" / "SLA violado" ao fechar), o solicitante, datas e tempo de resolução; à direita o
+  histórico em formato de **chat** (relato do solicitante, procedimentos e notas em balões, eventos e
+  o vencimento do SLA como avisos), com rolagem própria, e o campo de registro.
 - Linha do tempo com procedimentos públicos, notas internas (só a equipe vê) e o **log de eventos**
   de todo o ciclo de vida (quem fez o quê e quando).
 - Notificações dentro do sistema: aviso ao solicitante quando precisam dele e avisos ao técnico
@@ -53,10 +54,16 @@ nem frontend separado.
 - Cadastro com número de patrimônio automático; cada ativo fica em um setor **ou** com um funcionário.
 - Marca e modelo padronizados (listas pesquisáveis com cascata marca → modelo); só administradores
   cadastram marcas/modelos novos.
-- Movimentação pelo chamado (entrega e devolução), validada ao vivo e efetivada só quando o chamado
-  é fechado.
+- **Cadastro em lote**: informe a quantidade (e, se quiser, os números de série) e todos entram no
+  estoque da TI com patrimônios em sequência.
+- Movimentação pelo chamado: transferência, empréstimo, manutenção, recolhimento ou substituição por um
+  equipamento do estoque, sempre com motivo. Vale quando o chamado é encerrado.
+- **Empréstimo**: o solicitante pede com a data de devolução e o chamado fecha na entrega. A lista de
+  empréstimos mostra os prazos, com aviso ao solicitante na véspera e ao técnico no atraso.
 - **Trilha de auditoria** completa de toda mudança de lotação (origem, destino, quem e quando).
-- Busca de ativos por marca/modelo/patrimônio, tipo, situação, setor e funcionário.
+- O chamado aponta o **equipamento afetado**, escolhido numa busca por patrimônio, série, modelo ou
+  setor, com o número de outros chamados em que ele já apareceu.
+- Busca de ativos por marca/modelo/patrimônio/nº de série, tipo, situação, setor e funcionário.
 
 **Indicadores** (`/indicadores/`)
 - **Visão executiva** (administrador): volume, nível de serviço, tempo até a primeira resposta,
@@ -68,6 +75,7 @@ nem frontend separado.
 
 **Usuários e segurança**
 - Perfis: solicitante, técnico e administrador (detalhes abaixo).
+- Entrada com matrícula (gerada pelo sistema) e senha.
 - Senha temporária gerada pelo sistema e troca obrigatória no primeiro acesso.
 - Bloqueio de login por 15 minutos após 5 senhas erradas seguidas.
 - Menor privilégio na gestão de contas: técnicos só cadastram e alteram solicitantes; perfis de
@@ -120,7 +128,7 @@ pip install -r requirements-dev.txt   # dependências da aplicação + ferrament
 cp .env.example .env                  # ajuste as credenciais do PostgreSQL
 createdb tcc_chamados                 # ou crie o banco pelo pgAdmin
 python manage.py migrate
-python manage.py createsuperuser
+python manage.py createsuperuser      # escolha uma matrícula livre de 6 números (ex.: 100100)
 python manage.py runserver
 ```
 
@@ -177,7 +185,7 @@ push na `master` gera um deploy automático.
 |---|---|
 | `DATABASE_URL` | a connection string do Neon |
 | `SECRET_KEY` | valor aleatório (obrigatório; chave ausente ou fraca impede a subida): `python -c "import secrets; print(secrets.token_urlsafe(50))"` |
-| `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | administrador inicial (usado só para criá-lo) |
+| `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | administrador inicial (usado só para criá-lo; a matrícula dele aparece no log da inicialização) |
 
 `DEBUG=False` e a versão do Python já vêm do `render.yaml`. O domínio `*.onrender.com` do serviço
 é aceito automaticamente (variável `RENDER_EXTERNAL_HOSTNAME`, definida pelo próprio Render), então
@@ -188,7 +196,7 @@ outra hospedagem).
 A cada inicialização, `backend/start.sh` roda `collectstatic`, aplica as migrations, cria o
 administrador inicial **apenas se ele ainda não existir** (`python manage.py garantir_admin_inicial`;
 uma conta existente nunca é alterada, então a senha trocada depois pelo sistema é preservada) e sobe
-o gunicorn. Para recuperar o acesso a essa conta, use `python manage.py changepassword <usuário>` no
+o gunicorn. Para recuperar o acesso a essa conta, use `python manage.py changepassword <matrícula>` no
 *Shell* do serviço. Os logs de erro e de auditoria das contas aparecem na aba **Logs** do serviço.
 
 No plano gratuito o serviço "dorme" depois de uns 15 minutos sem acesso; o primeiro acesso seguinte

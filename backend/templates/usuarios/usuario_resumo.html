@@ -9,21 +9,14 @@
             <p class="text-muted-hd mb-0">{{ usuario }}</p>
         </div>
 
-        {% if not reset_senha %}
-        <div class="hd-card mb-4">
-            <h2 class="h6 text-uppercase text-muted-hd mb-3">Matrícula atribuída</h2>
-            <div class="display-6 fw-bold text-center py-2">{{ usuario.matricula }}</div>
-        </div>
-        {% endif %}
-
         <div class="hd-card mb-4">
             <h2 class="h6 text-uppercase text-muted-hd mb-3">Credenciais de acesso</h2>
             <div class="alert alert-warning small mb-3">
                 <i class="bi bi-exclamation-triangle"></i> A senha abaixo é exibida <strong>apenas uma vez</strong>. Repasse ao usuário e peça para alterá-la no primeiro acesso.
             </div>
             <dl class="mb-0">
-                <dt class="text-muted-hd small">Usuário (login)</dt>
-                <dd>{{ usuario.username }}</dd>
+                <dt class="text-muted-hd small">Matrícula</dt>
+                <dd class="fs-5 font-monospace">{{ usuario.matricula }}</dd>
                 <dt class="text-muted-hd small">Senha temporária</dt>
                 <dd class="fs-5 font-monospace mb-0">{{ senha_temporaria }}</dd>
             </dl>

@@ -1,196 +1,270 @@
-"""Movimentação de ativos via chamado: regras (validar_movimentacao_ativo), registro pendente e
-efetivação no fechamento do chamado."""
+"""Equipamento do chamado: busca, vínculo, movimentação e troca — registradas como pendentes e efetivadas só
+quando o chamado é encerrado."""
+
+from unittest import mock
 
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
+from ativos import servicos
 from ativos.models import Ativo, MovimentacaoAtivo
-from chamados.views import validar_movimentacao_ativo
+from chamados.models import Chamado
 from tests.ativos.test_ativos import criar_ativo, setor_ti
 from tests.fabricas import cliente, criar_chamado, criar_setor, criar_solicitante, criar_tecnico, mensagens
 
+Status, Mov = Ativo.Status, MovimentacaoAtivo
 
-class RegrasDeMovimentacaoTests(TestCase):
-    """Cada caso permitido e recusado da regra única de movimentação."""
 
+class EquipamentoBase(TestCase):
     def setUp(self):
         self.setor = criar_setor()
-        self.chamado = criar_chamado(solicitante=criar_solicitante(setor=self.setor))
-        self.ti = setor_ti()
-
-    def validar(self, patrimonio, funcionario_id=None):
-        return validar_movimentacao_ativo(self.chamado, patrimonio, funcionario_id)
-
-    def test_ativo_da_ti_vai_para_o_setor_do_chamado(self):
-        ativo = criar_ativo(setor=self.ti)
-        _, setor, funcionario, erro = self.validar(ativo.patrimonio)
-
-        self.assertIsNone(erro)
-        self.assertEqual((setor, funcionario), (self.setor, None))
-
-    def test_ativo_do_setor_do_chamado_volta_para_a_ti(self):
-        ativo = criar_ativo(setor=self.setor)
-        _, setor, _, erro = self.validar(ativo.patrimonio)
-
-        self.assertIsNone(erro)
-        self.assertEqual(setor, self.ti)
-
-    def test_ativo_com_funcionario_e_devolvido_a_ti(self):
-        ativo = criar_ativo(setor=None, funcionario=criar_solicitante())
-        _, setor, funcionario, erro = self.validar(ativo.patrimonio)
-
-        self.assertIsNone(erro)
-        self.assertEqual((setor, funcionario), (self.ti, None))
-
-    def test_atribuir_a_funcionario_do_setor(self):
-        ativo = criar_ativo(setor=self.ti)
-        pessoa = criar_solicitante(setor=self.setor)
-        _, setor, funcionario, erro = self.validar(ativo.patrimonio, pessoa.pk)
-
-        self.assertIsNone(erro)
-        self.assertEqual((setor, funcionario), (None, pessoa))
-
-    def test_casos_recusados(self):
-        outro_setor = criar_setor()
-        em_outro_setor = criar_ativo(setor=outro_setor)
-        fora_da_ti = criar_ativo(setor=self.setor)
-        da_ti = criar_ativo(setor=self.ti)
-        pendente = criar_ativo(setor=self.ti)
-        MovimentacaoAtivo.objects.create(ativo=pendente, setor_destino=self.setor, realizado_por=criar_tecnico())
-        de_fora_do_setor = criar_solicitante(setor=outro_setor)
-        casos = [
-            ('', None, 'Informe o número de patrimônio'),
-            ('999999', None, 'Nenhum ativo encontrado'),
-            (em_outro_setor.patrimonio, None, 'não é possível movimentar por este chamado'),
-            (pendente.patrimonio, None, 'movimentação pendente'),
-            (fora_da_ti.patrimonio, criar_solicitante(setor=self.setor).pk, 'precisa estar disponível na TI'),
-            (da_ti.patrimonio, de_fora_do_setor.pk, 'funcionário lotado em'),
-            (da_ti.patrimonio, 'abc', 'funcionário lotado em'),
-        ]
-        for patrimonio, funcionario_id, trecho in casos:
-            with self.subTest(trecho=trecho):
-                _, _, _, erro = self.validar(patrimonio, funcionario_id)
-                self.assertIsNotNone(erro)
-                self.assertIn(trecho, erro)
-
-    def test_sem_setor_ti_cadastrado(self):
-        self.ti.ativos_lotados.update(setor=None)
-        ativo = criar_ativo(setor=self.setor)
-        self.ti.delete()
-
-        _, _, _, erro = self.validar(ativo.patrimonio)
-        self.assertIn('Setor "TI" não está cadastrado', erro)
-
-
-class MovimentacaoViaChamadoTests(TestCase):
-    def setUp(self):
-        self.setor = criar_setor()
+        self.solicitante = criar_solicitante(setor=self.setor)
+        self.chamado = criar_chamado(solicitante=self.solicitante, setor=self.setor)
         self.tecnico = criar_tecnico()
-        self.chamado = criar_chamado(solicitante=criar_solicitante(setor=self.setor))
         self.c = cliente(self.tecnico)
         self.c.post(reverse('chamados:pegar', args=[self.chamado.pk]))
+        self.ativo = criar_ativo(setor=self.setor, status=Status.EM_USO)
 
-    def registrar(self, ativo, funcionario=''):
-        return self.c.post(
-            reverse('chamados:movimentar_ativo', args=[self.chamado.pk]),
-            {'patrimonio': ativo.patrimonio, 'funcionario': funcionario},
-        )
+    def url(self, nome, *args):
+        return reverse(f'chamados:{nome}', args=[self.chamado.pk, *args])
 
-    def test_verificacao_ao_vivo(self):
-        ativo = criar_ativo(setor=setor_ti())
-        url = reverse('chamados:verificar_ativo', args=[self.chamado.pk])
+    def vincular(self, ativo):
+        return self.c.post(self.url('informar_ativo'), {'ativo': ativo.pk}, follow=True)
 
-        self.assertTrue(self.c.get(url, {'patrimonio': ativo.patrimonio}).json()['ok'])
-        self.assertFalse(self.c.get(url, {'patrimonio': '999999'}).json()['ok'])
+    def movimentar(self, ativo=None, **dados):
+        self.vincular(ativo or self.ativo)
+        dados = {'tipo': 'recolhimento', 'observacao': 'Não liga', **dados}
+        return self.c.post(self.url('movimentar_ativo'), dados, follow=True)
 
-    def test_pendente_em_outro_chamado_mostra_o_codigo_e_link(self):
-        url = reverse('chamados:verificar_ativo', args=[self.chamado.pk])
+    def substituir(self, novo, **dados):
+        self.vincular(self.ativo)
+        dados = {'novo': novo.pk, 'observacao': 'Tela quebrada', **dados}
+        return self.c.post(self.url('substituir_ativo'), dados, follow=True)
+
+    def encerrar(self):
+        self.c.post(self.url('fechar'), {'notas': 'Resolvido.'})
+
+    def situacao(self, ativo):
+        ativo.refresh_from_db()
+        return ativo.setor, ativo.funcionario, ativo.status
+
+
+class VinculoTests(EquipamentoBase):
+    def buscar(self, q='dell', **params):
+        ativos = self.c.get(self.url('buscar_ativo'), {'q': q, **params}).json()['ativos']
+        return [a['id'] for a in ativos]
+
+    def test_busca_por_patrimonio_serie_hostname_e_modelo(self):
+        alvo = criar_ativo(setor=self.setor, modelo='Vostro', numero_serie='SN-77X', hostname='REC-PC-09')
+        for termo in (alvo.patrimonio, 'sn-77x', 'rec-pc', 'dell vostro'):
+            with self.subTest(termo=termo):
+                self.assertEqual(self.buscar(termo), [alvo.pk])
+
+    def test_busca_so_do_setor_com_alguem_dele_e_do_estoque(self):
+        Ativo.objects.exclude(pk=self.ativo.pk).delete()
+        do_colega = criar_ativo(setor=None, funcionario=criar_solicitante(setor=self.setor))
+        estoque = criar_ativo()
+        criar_ativo(setor=criar_setor())  # outro setor
+        criar_ativo(status=Status.DANIFICADO)  # na TI, mas não disponível
+
+        self.assertEqual(set(self.buscar()), {self.ativo.pk, do_colega.pk, estoque.pk})
+        self.assertEqual(self.buscar(estoque=1), [estoque.pk])
+
+    def test_busca_limita_ordena_e_ignora_termo_curto(self):
+        do_solicitante = criar_ativo(setor=None, funcionario=self.solicitante)
+        servicos.cadastrar(self.ativo.modelo, 'notebook', 400)
+        with self.assertNumQueries(9):  # uma só de ativos; o resto é sessão, login e chamado
+            resultado = self.buscar()
+        self.assertEqual((len(resultado), resultado[:2]), (10, [do_solicitante.pk, self.ativo.pk]))
+        self.assertIn(self.ativo.pk, self.buscar(self.setor.nome))
+        estoque = Ativo.objects.order_by('-patrimonio').first()
+        self.assertEqual(self.buscar(estoque.patrimonio), [estoque.pk])
+        self.assertEqual(self.buscar('d'), [])
+
+    def test_vincular_mostra_o_card_e_desvincular(self):
         outro = criar_chamado()
-        ativo = criar_ativo(setor=setor_ti())
-        MovimentacaoAtivo.objects.create(ativo=ativo, chamado=outro, setor_destino=outro.setor, realizado_por=criar_tecnico())
+        Chamado.objects.filter(pk=outro.pk).update(ativo=self.ativo)
+        pagina = self.vincular(self.ativo)
+        for trecho in (self.ativo.patrimonio, 'Aparece em 1 outro chamado', '#movimentarModal', '#substituirModal'):
+            self.assertContains(pagina, trecho)
+        self.assertTrue(self.chamado.eventos.filter(tipo='equipamento', publico=False).exists())
 
-        dados = self.c.get(url, {'patrimonio': ativo.patrimonio}).json()
-        self.assertFalse(dados['ok'])
-        self.assertIn(f'no chamado {outro.codigo}', dados['mensagem'])
-        self.assertEqual(dados['link']['url'], reverse('chamados:detail', args=[outro.pk]))
+        self.c.post(self.url('informar_ativo'), {'remover': '1'})
+        self.chamado.refresh_from_db()
+        self.assertIsNone(self.chamado.ativo)
 
-    def test_pendente_neste_chamado_nao_tem_link(self):
-        url = reverse('chamados:verificar_ativo', args=[self.chamado.pk])
-        ativo = criar_ativo(setor=setor_ti())
-        self.registrar(ativo)
+    def test_equipamento_de_outro_setor_e_recusado_na_propria_secao(self):
+        resposta = self.vincular(criar_ativo(setor=criar_setor()))
 
-        dados = self.c.get(url, {'patrimonio': ativo.patrimonio}).json()
-        self.assertIn('neste chamado', dados['mensagem'])
-        self.assertNotIn('link', dados)
+        self.chamado.refresh_from_db()
+        self.assertIsNone(self.chamado.ativo)
+        self.assertIn('Escolha um equipamento da lista.', mensagens(resposta))
+        self.assertNotContains(resposta, 'alert-danger')
 
-    def test_registro_fica_pendente_ate_fechar_o_chamado(self):
-        ativo = criar_ativo(setor=setor_ti())
-        self.registrar(ativo)
+    def test_solicitante_nao_ve_a_secao(self):
+        self.vincular(self.ativo)
+        self.assertNotContains(cliente(self.solicitante).get(self.url('detail')), self.ativo.patrimonio)
 
-        movimentacao = ativo.movimentacoes.get()
-        ativo.refresh_from_db()
-        self.assertEqual(movimentacao.status, MovimentacaoAtivo.Status.PENDENTE)
-        self.assertEqual(ativo.setor, setor_ti())  # nada muda antes do fechamento
 
-        self.c.post(reverse('chamados:fechar', args=[self.chamado.pk]), {'notas': 'Problema resolvido.'})
+class MovimentarTests(EquipamentoBase):
+    def test_so_vale_ao_encerrar_e_fica_no_historico_dos_dois(self):
+        self.movimentar()
+        self.assertEqual(self.situacao(self.ativo), (self.setor, None, Status.EM_USO))
+        self.encerrar()
+        self.assertEqual(self.situacao(self.ativo), (setor_ti(), None, Status.DISPONIVEL))
 
-        movimentacao.refresh_from_db()
-        ativo.refresh_from_db()
-        self.assertEqual(movimentacao.status, MovimentacaoAtivo.Status.EFETIVADA)
-        self.assertEqual(ativo.setor, self.setor)
-        self.assertEqual(ativo.status, Ativo.Status.EM_USO)
+        mov = self.ativo.movimentacoes.get()
+        self.assertEqual((mov.status, mov.tipo, mov.observacao, mov.realizado_por, mov.setor_origem),
+                         (Mov.Status.EFETIVADA, Mov.Tipo.RECOLHIMENTO, 'Não liga', self.tecnico, self.setor))
+        ficha = self.c.get(reverse('ativos:historico', args=[self.ativo.pk]))
+        for trecho in (self.chamado.codigo, 'Não liga', 'Recolhimento para a TI'):
+            self.assertContains(ficha, trecho)
+        eventos = self.chamado.eventos.filter(tipo='movimentacao', publico=False)
+        self.assertEqual(eventos.count(), 2)  # registrou e efetivou
+        self.assertIn('Não liga', eventos.first().descricao)
 
-    def test_entrega_a_funcionario_e_devolucao_a_ti(self):
+    def test_destino_e_situacao_de_cada_tipo(self):
+        destino = criar_setor()
+        pessoa = criar_solicitante(setor=destino)
+        casos = [
+            ({'tipo': 'transferencia', 'setor': destino.pk}, (destino, None, Status.EM_USO)),
+            ({'tipo': 'emprestimo', 'setor': destino.pk, 'funcionario': pessoa.pk, 'devolver_ate': timezone.localdate()},
+             (None, pessoa, Status.EM_USO)),
+            ({'tipo': 'manutencao'}, (setor_ti(), None, Status.EM_MANUTENCAO)),
+            ({'tipo': 'recolhimento', 'status': 'danificado'}, (setor_ti(), None, Status.DANIFICADO)),
+        ]
+        ativos = []
+        for dados, _ in casos:
+            ativos.append(criar_ativo(setor=self.setor, status=Status.EM_USO))
+            self.movimentar(ativos[-1], **dados)
+        self.encerrar()
+        for ativo, (dados, esperado) in zip(ativos, casos):
+            with self.subTest(tipo=dados['tipo']):
+                self.assertEqual(self.situacao(ativo), esperado)
+
+    def test_entrega_do_estoque_ao_setor_do_chamado(self):
+        novo = criar_ativo()
+        pagina = self.vincular(novo)
+        self.assertEqual(pagina.context['movimentar_form'].initial['setor'], self.setor.pk)  # destino sugerido
+        self.movimentar(novo, tipo='transferencia', setor=self.setor.pk)
+        self.encerrar()
+        self.assertEqual(self.situacao(novo), (self.setor, None, Status.EM_USO))
+
+    def test_dados_invalidos_nao_registram_nada(self):
+        de_fora = criar_solicitante(setor=criar_setor())
+        for dados, erro in (
+            ({'observacao': ' '}, 'Informe o motivo.'),
+            ({'tipo': 'transferencia'}, 'Escolha o setor de destino.'),
+            ({'tipo': 'transferencia', 'setor': self.setor.pk}, f'{self.ativo} já está em {self.setor}.'),
+            ({'tipo': 'emprestimo', 'setor': self.setor.pk, 'funcionario': de_fora.pk}, f'O responsável não é do setor {self.setor}.'),
+        ):
+            with self.subTest(erro=erro):
+                self.assertIn(erro, mensagens(self.movimentar(**dados)))
+        self.assertFalse(Mov.objects.filter(chamado=self.chamado).exists())
+
+    def test_uma_pendente_por_ativo_e_cancelar(self):
+        self.movimentar()
+        erro = f'{self.ativo} já tem movimentação pendente no {self.chamado.codigo}.'
+        self.assertIn(erro, mensagens(self.movimentar()))
+
+        self.c.post(self.url('cancelar_movimentacao', self.ativo.movimentacoes.get().pk))
+        self.encerrar()
+        self.assertEqual(self.situacao(self.ativo), (self.setor, None, Status.EM_USO))
+        self.assertEqual(self.ativo.movimentacoes.get().status, Mov.Status.CANCELADA)  # continua registrada
+
+    def test_aberta_pelo_encerramento_volta_para_ele(self):
+        self.vincular(self.ativo)
+        resposta = self.c.post(self.url('movimentar_ativo'), {'tipo': 'manutencao', 'observacao': 'x', 'encerrar': '1'})
+        self.assertRedirects(resposta, self.url('detail') + '?encerrar=1')
+
+    def test_encerramento_lembra_ou_lista_o_que_vai_valer(self):
+        pergunta = 'Houve entrega, troca ou devolução de equipamento?'
+        self.assertContains(self.c.get(self.url('detail')), pergunta)
+        self.assertNotContains(self.movimentar(), pergunta)
+
+
+class SubstituirTests(EquipamentoBase):
+    def test_troca_os_dois_ao_encerrar(self):
         pessoa = criar_solicitante(setor=self.setor)
-        notebook = criar_ativo(setor=setor_ti())
-        celular = criar_ativo(setor=None, funcionario=pessoa)
-        self.registrar(notebook, funcionario=pessoa.pk)
-        self.registrar(celular)
+        Ativo.objects.filter(pk=self.ativo.pk).update(setor=None, funcionario=pessoa)
+        novo = criar_ativo()
+        self.substituir(novo, status='danificado')
+        self.assertEqual(self.situacao(novo), (setor_ti(), None, Status.DISPONIVEL))
+        self.encerrar()
+        self.assertEqual(self.situacao(novo), (None, pessoa, Status.EM_USO))
+        self.assertEqual(self.situacao(self.ativo), (setor_ti(), None, Status.DANIFICADO))
+        self.assertEqual(novo.movimentacoes.get().substitui, self.ativo.movimentacoes.get())
 
-        self.c.post(reverse('chamados:fechar', args=[self.chamado.pk]), {'notas': 'Problema resolvido.'})
+    def test_e_tudo_ou_nada(self):
+        novo = criar_ativo()
+        original = Mov.save
 
-        notebook.refresh_from_db()
-        celular.refresh_from_db()
-        self.assertEqual((notebook.setor, notebook.funcionario, notebook.status), (None, pessoa, Ativo.Status.EM_USO))
-        self.assertEqual((celular.setor, celular.funcionario, celular.status), (setor_ti(), None, Ativo.Status.DISPONIVEL))
+        def falhar_na_entrega(mov, *args, **kwargs):
+            if mov.substitui_id:
+                raise servicos.MovimentacaoInvalida('Falhou.')
+            return original(mov, *args, **kwargs)
 
-    def test_origem_e_recapturada_na_efetivacao(self):
-        ativo = criar_ativo(setor=setor_ti())
-        self.registrar(ativo)
-        Ativo.objects.filter(pk=ativo.pk).update(setor=self.setor)  # lotação mudou depois do registro
+        with mock.patch.object(Mov, 'save', falhar_na_entrega):
+            self.substituir(novo)
+        self.assertFalse(Mov.objects.filter(chamado=self.chamado).exists())
 
-        self.c.post(reverse('chamados:fechar', args=[self.chamado.pk]), {'notas': 'Problema resolvido.'})
+    def test_novo_precisa_estar_no_estoque(self):
+        ocupado = criar_ativo(setor=criar_setor(), status=Status.EM_USO)
+        self.assertIn(f'{ocupado} não está disponível no estoque.', mensagens(self.substituir(ocupado)))
 
-        self.assertEqual(ativo.movimentacoes.get().setor_origem, self.setor)
+    def test_cancelar_um_lado_cancela_a_troca(self):
+        novo = criar_ativo()
+        self.substituir(novo)
+        self.c.post(self.url('cancelar_movimentacao', novo.movimentacoes.get().pk))
+        self.assertEqual(set(Mov.objects.filter(chamado=self.chamado).values_list('status', flat=True)), {Mov.Status.CANCELADA})
 
 
-class MovimentacaoMensagensTests(TestCase):
-    def setUp(self):
-        self.setor = criar_setor()
-        self.chamado = criar_chamado(solicitante=criar_solicitante(setor=self.setor))
-        self.c = cliente(criar_tecnico())
-        setor_ti()
-
-    def test_registro_recusado_nao_cria_movimentacao(self):
-        ativo = criar_ativo(setor=criar_setor())
-        resposta = self.c.post(
-            reverse('chamados:movimentar_ativo', args=[self.chamado.pk]), {'patrimonio': ativo.patrimonio}, follow=True,
+class CadastroEmLoteTests(TestCase):
+    def cadastrar(self, **dados):
+        modelo = criar_ativo().modelo
+        return cliente(criar_tecnico()).post(
+            reverse('ativos:cadastrar'), {'marca': modelo.marca_id, 'modelo': modelo.pk, 'tipo': 'notebook', **dados}, follow=True
         )
 
-        self.assertFalse(ativo.movimentacoes.exists())
-        self.assertTrue(any('não é possível movimentar por este chamado' in m for m in mensagens(resposta)))
+    def test_cem_de_uma_vez_com_patrimonios_em_sequencia(self):
+        antes = set(Ativo.objects.values_list('pk', flat=True))
+        series = [f'SN{i:03}' for i in range(100)]
+        resposta = self.cadastrar(quantidade=100, numeros_serie='\r\n'.join(series) + '\n\n')
 
-    def test_ativo_sem_lotacao_e_recusado(self):
-        ativo = criar_ativo(setor=None)
-        _, _, _, erro = validar_movimentacao_ativo(self.chamado, ativo.patrimonio)
+        novos = list(Ativo.objects.exclude(pk__in=antes).exclude(numero_serie='').order_by('patrimonio'))
+        self.assertEqual([a.numero_serie for a in novos], series)
+        patrimonios = [int(a.patrimonio) for a in novos]
+        self.assertEqual(patrimonios, list(range(patrimonios[0], patrimonios[0] + 100)))
+        self.assertEqual({(a.setor, a.status) for a in novos}, {(setor_ti(), Status.DISPONIVEL)})
+        self.assertIn(f'100 ativos cadastrados: patrimônios {patrimonios[0]} a {patrimonios[-1]}.', mensagens(resposta))
 
-        self.assertIn('sem lotação', erro)
+    def test_series_repetidas_ou_em_numero_errado_nao_cadastram(self):
+        criar_ativo(numero_serie='JA-EXISTE')
+        for dados in (
+            {'quantidade': 2, 'numeros_serie': 'A\nA'}, {'quantidade': 1, 'numeros_serie': 'JA-EXISTE'},
+            {'quantidade': 3, 'numeros_serie': 'A\nB'}, {'quantidade': 501},
+        ):
+            with self.subTest(dados=dados):
+                resposta = self.cadastrar(**dados)
+                self.assertTrue(resposta.context['form'].errors)
+                self.assertFalse(Ativo.objects.filter(numero_serie__in=['A', 'B']).exists())
 
-    def test_verificacao_avisa_que_desfaz_o_vinculo_com_a_pessoa(self):
-        ativo = criar_ativo(setor=None, funcionario=criar_solicitante(first_name='Bia', last_name='Lima'))
-        dados = self.c.get(
-            reverse('chamados:verificar_ativo', args=[self.chamado.pk]), {'patrimonio': ativo.patrimonio},
-        ).json()
 
-        self.assertTrue(dados['ok'])
-        self.assertIn('será desatribuído de Bia Lima', dados['mensagem'])
+class SetorUnicoTests(TestCase):
+    def test_unifica_tecnologia_da_informacao_em_ti(self):
+        from importlib import import_module
+
+        from django.apps import apps
+
+        from usuarios.models import Setor
+
+        ti, duplicado = setor_ti(), Setor.objects.create(nome='Tecnologia da Informação')
+        pessoa, chamado = criar_solicitante(setor=duplicado), criar_chamado(setor=duplicado)
+        mov = Mov.objects.create(ativo=criar_ativo(), setor_origem=duplicado, setor_destino=ti, realizado_por=criar_tecnico())
+        import_module('usuarios.migrations.0012_unificar_setor_ti').unificar(apps, None)
+
+        self.assertFalse(Setor.objects.filter(pk=duplicado.pk).exists())
+        for objeto, campo in ((pessoa, 'setor'), (chamado, 'setor'), (mov, 'setor_origem')):
+            objeto.refresh_from_db()
+            self.assertEqual(getattr(objeto, campo), ti)
