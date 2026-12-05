@@ -20,7 +20,7 @@ class MarcaAdmin(admin.ModelAdmin):
 class AtivoAdmin(admin.ModelAdmin):
     list_display = ('marca', 'modelo', 'tipo', 'patrimonio', 'status', 'setor', 'funcionario')
     list_filter = ('status', 'tipo', 'setor', 'modelo__marca')
-    search_fields = ('modelo__marca__nome', 'modelo__nome', 'patrimonio')
+    search_fields = ('modelo__marca__nome', 'modelo__nome', 'patrimonio', 'numero_serie', 'hostname')
     list_select_related = ('modelo__marca', 'setor', 'funcionario')
     readonly_fields = ('patrimonio',)
 
@@ -30,10 +30,10 @@ class MovimentacaoAtivoAdmin(admin.ModelAdmin):
     """Registro de auditoria: somente leitura, ninguém cria, altera ou apaga por aqui."""
 
     list_display = (
-        'ativo', 'status', 'setor_origem', 'setor_destino', 'funcionario_origem', 'funcionario_destino',
+        'ativo', 'tipo', 'status', 'setor_origem', 'setor_destino', 'funcionario_origem', 'funcionario_destino',
         'realizado_por', 'chamado', 'criado_em', 'efetivada_em',
     )
-    list_filter = ('status', 'criado_em')
+    list_filter = ('status', 'tipo', 'criado_em')
     search_fields = ('ativo__patrimonio', 'ativo__modelo__marca__nome', 'ativo__modelo__nome')
 
     def has_add_permission(self, request):

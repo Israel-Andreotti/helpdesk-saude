@@ -8,7 +8,7 @@
         <div class="alert alert-primary d-flex align-items-center gap-2 py-2 small">
             <i class="bi bi-ticket-detailed"></i>
             <span>Pedido do chamado <a href="{% url 'chamados:detail' solicitacao.chamado_id %}" class="alert-link">{{ solicitacao.chamado.codigo }}</a>
-            — dados preenchidos pelo gestor. Confira e ajuste o login se precisar.</span>
+            — dados preenchidos pelo gestor. Confira antes de cadastrar.</span>
         </div>
         {% endif %}
         <div class="hd-card">

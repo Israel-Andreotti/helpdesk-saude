@@ -170,7 +170,7 @@ class Simulador:
 
     def abrir_chamado(self):
         solicitante = self.rng.choice(self.solicitantes)
-        subcategoria = self.rng.choice(list(Subcategoria.objects.select_related('categoria').filter(pedido_usuario='')))
+        subcategoria = self.rng.choice(list(Subcategoria.objects.select_related('categoria').filter(pedido_usuario='', emprestimo=False)))
         descricao = self.rng.choice(DESCRICOES.get(subcategoria.nome) or [DESCRICAO_GENERICA.format(servico=subcategoria.nome.lower())])
         impacto = ''
         if subcategoria.tipo == TipoChamado.INCIDENTE:  # como no formulário: incidente sempre informa o impacto

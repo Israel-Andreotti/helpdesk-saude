@@ -10,7 +10,7 @@
     <div class="row g-2 align-items-end">
         <div class="col-12 col-lg-3">
             <label class="form-label small mb-1" for="f-q">Busca</label>
-            <input type="text" id="f-q" name="q" value="{{ f.q }}" class="form-control" placeholder="Nome, usuário, matrícula ou e-mail" autocomplete="off">
+            <input type="text" id="f-q" name="q" value="{{ f.q }}" class="form-control" placeholder="Nome, matrícula ou e-mail" autocomplete="off">
         </div>
         <div class="col-6 col-md-3 col-lg">
             <label class="form-label small mb-1" for="f-perfil">Perfil</label>
@@ -66,7 +66,6 @@
             <tr>
                 <th class="ps-3">Matrícula</th>
                 <th>Nome</th>
-                <th>Usuário</th>
                 <th>Perfil</th>
                 <th>Setor</th>
                 <th>Status</th>
@@ -81,7 +80,6 @@
                     {% if usuario.get_full_name %}{{ usuario.get_full_name }}{% else %}<span class="fst-italic text-muted-hd">Não definido</span>{% endif %}
                     {% if usuario.vip %}<span class="badge rounded-pill badge-vip" title="Solicitante VIP"><i class="bi bi-star-fill"></i> VIP</span>{% endif %}
                 </td>
-                <td>{{ usuario.username }}</td>
                 <td>{{ usuario.get_perfil_display }}</td>
                 <td>
                     {% if usuario.setor %}{{ usuario.setor }}{% else %}<span class="fst-italic text-muted-hd">Não definido</span>{% endif %}
@@ -104,7 +102,7 @@
                 </td>
             </tr>
             {% empty %}
-            <tr><td colspan="7" class="text-center text-muted-hd py-5">
+            <tr><td colspan="6" class="text-center text-muted-hd py-5">
                 {% if buscou %}Nenhum usuário encontrado com esses filtros.{% else %}<i class="bi bi-search"></i> Preencha os filtros e clique em <strong>Buscar</strong> (sem filtros, lista todos).{% endif %}
             </td></tr>
             {% endfor %}

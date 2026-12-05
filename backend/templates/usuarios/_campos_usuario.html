@@ -3,11 +3,11 @@ Campos do usuário (cadastrar e editar) em grade: pares lado a lado e o VIP num 
 já que muda regra de negócio (SLA). Uso: {% include 'usuarios/_campos_usuario.html' %}
 {% endcomment %}
 {% if form.non_field_errors %}<div class="alert alert-danger py-2">{{ form.non_field_errors }}</div>{% endif %}
-{% if form.username %}
+{% if form.nome_completo %}
 <div class="mb-3">
-    <label class="form-label" for="{{ form.username.id_for_label }}">{{ form.username.label }}</label>
-    {{ form.username }}
-    {% if form.username.errors %}<div class="text-danger small">{{ form.username.errors }}</div>{% endif %}
+    <label class="form-label" for="{{ form.nome_completo.id_for_label }}">{{ form.nome_completo.label }}</label>
+    {{ form.nome_completo }}
+    {% if form.nome_completo.errors %}<div class="text-danger small">{{ form.nome_completo.errors }}</div>{% endif %}
 </div>
 {% endif %}
 <div class="row g-3 mb-3">

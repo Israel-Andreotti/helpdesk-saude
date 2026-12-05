@@ -43,13 +43,13 @@
                     {% endif %}
                 </div>
 
-                {% for field in form %}{% if field.name|slice:":5" != "novo_" and field.name|slice:":8" != "excluir_" and field.name != "impacto" %}
+                {% for field in form %}{% if field.name|slice:":5" != "novo_" and field.name|slice:":8" != "excluir_" and field.name != "impacto" and field.name != "devolver_ate" %}
                 <div class="mb-3{% if field.name == 'categoria' or field.name == 'subcategoria' %} js-campo-catalogo{% endif %}">
                     <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
                     {{ field }}
                     {% if field.name == 'setor' %}
                     <div id="avisoSetorCritico" class="form-text text-danger d-none">
-                        <i class="bi bi-exclamation-triangle-fill"></i> Setor crítico: a prioridade deste chamado sobe um nível.
+                        <i class="bi bi-exclamation-triangle-fill"></i> Setor crítico
                     </div>
                     {% endif %}
                     {% if field.help_text and field.name != 'setor' %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
@@ -73,10 +73,15 @@
                         {% endfor %}
                     </div>
                     <div id="avisoImpacto" class="form-text text-danger d-none">
-                        <i class="bi bi-exclamation-triangle-fill"></i> Afeta vários setores: a prioridade deste chamado sobe um nível.
+                        <i class="bi bi-exclamation-triangle-fill"></i> Afeta vários setores
                     </div>
                     {% if form.impacto.errors %}<div class="text-danger small mt-1">{{ form.impacto.errors }}</div>{% endif %}
                 </fieldset>
+                <div id="blocoDevolucao" class="mb-3 d-none" style="max-width: 14rem;">
+                    <label class="form-label" for="{{ form.devolver_ate.id_for_label }}">{{ form.devolver_ate.label }}</label>
+                    {{ form.devolver_ate }}
+                    {% if form.devolver_ate.errors %}<div class="text-danger small">{{ form.devolver_ate.errors }}</div>{% endif %}
+                </div>
                 {# Pedido de novo usuário (só gestores): dados do funcionário. Aparece ao escolher a subcategoria. #}
                 <div id="blocoNovoUsuario" class="hd-bloco-destaque mb-3 d-none">
                     <div class="fw-semibold mb-1"><i class="bi bi-person-plus"></i> Dados do novo funcionário</div>
@@ -372,6 +377,7 @@
         var pedido = (opcao && opcao.dataset.pedidoUsuario) || '';
         blocoCriar.classList.toggle('d-none', pedido !== 'criacao');
         blocoExcluir.classList.toggle('d-none', pedido !== 'exclusao');
+        document.getElementById('blocoDevolucao').classList.toggle('d-none', !(opcao && opcao.dataset.emprestimo));
         if (blocoImpacto) {  // impacto só em incidentes
             blocoImpacto.classList.toggle('d-none', !(opcao && opcao.value && opcao.dataset.tipo === 'Incidente'));
         }

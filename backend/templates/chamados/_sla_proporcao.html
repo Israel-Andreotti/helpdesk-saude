@@ -1,0 +1,9 @@
+{# Quanto do SLA consumido foi espera por fornecedor. `p` vem de chamados.models.proporcao_fornecedor(). #}
+{% load chamado_extras %}<div class="hd-proporcao">
+    <div class="d-flex justify-content-between align-items-baseline gap-2">
+        <span><i class="bi bi-truck" aria-hidden="true"></i> Aguardando fornecedor</span>
+        <strong>{{ p.rotulo }} do SLA consumido</strong>
+    </div>
+    <div class="hd-proporcao-trilho" aria-hidden="true"><div style="width: {{ p.percentual }}%"></div></div>
+    <div class="small text-muted-hd">{{ p.fornecedor|duracao }} de {{ p.consumido|duracao }}</div>
+</div>

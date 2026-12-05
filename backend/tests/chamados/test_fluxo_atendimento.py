@@ -116,8 +116,10 @@ class AberturaDeIncidenteTests(TestCase):
     def test_detalhe_mostra_o_impacto(self):
         self.abrir(impacto='setor')
 
-        resposta = cliente(criar_tecnico()).get(reverse('chamados:detail', args=[self.chamado().pk]))
-        self.assertContains(resposta, 'Impacto: Meu setor')
+        url = reverse('chamados:detail', args=[self.chamado().pk])
+        # Para a equipe, do ponto de vista de quem atende; para o solicitante, como ele escolheu.
+        self.assertContains(cliente(criar_tecnico()).get(url), 'Impacto: Setor')
+        self.assertContains(cliente(self.solicitante).get(url), 'Impacto: Meu setor')
 
 
 class AtendimentoTests(TestCase):
@@ -310,11 +312,28 @@ class EsperaEAtribuicaoTests(TestCase):
             self.assertEqual(self.chamado.sla_vencido_em, prazo)
             equipe = cliente(self.tecnico).get(self.url('detail'))
             self.assertContains(equipe, 'Prazo de SLA vencido durante a espera pelo fornecedor Operadora X')
-            self.assertContains(equipe, 'aguardando fornecedor no total')
+            # 3h corridas, todas com o fornecedor (o chamado foi aberto agora).
+            self.assertContains(equipe, '100% do SLA consumido')
             # O solicitante vê o fornecedor, mas não o protocolo externo.
             solicitante = cliente(self.chamado.solicitante).get(self.url('detail'))
             self.assertContains(solicitante, 'Venceu enquanto aguardava o fornecedor')
             self.assertNotContains(solicitante, 'OP-123')
+
+    def test_proporcao_do_sla_aguardando_fornecedor(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        self.assertIsNone(self.chamado.sla_proporcao_fornecedor)
+        agora = timezone.now()
+        # 10h desde a abertura, 2h pausadas: 8h de SLA consumido, 6h delas com o fornecedor.
+        dados = {'criado_em': agora - timedelta(hours=10), 'sla_tempo_pausado': timedelta(hours=2),
+                 'sla_pausado_em': agora, 'tempo_aguardando_fornecedor': timedelta(hours=6)}
+        Chamado.objects.filter(pk=self.chamado.pk).update(**dados)
+        self.chamado.refresh_from_db()
+        p = self.chamado.sla_proporcao_fornecedor
+        self.assertEqual((p['consumido'], p['fornecedor'], p['percentual']), (timedelta(hours=8), timedelta(hours=6), 75))
+        self.assertContains(cliente(self.chamado.solicitante).get(self.url('detail')), '75% do SLA consumido')
 
     def test_sla_ja_vencido_antes_da_espera_nao_e_atribuido_ao_fornecedor(self):
         from datetime import timedelta
@@ -434,12 +453,36 @@ class AcoesForaDoEstadoCertoTests(TestCase):
         self.assertTrue(any('já está em espera (aguardando solicitante)' in m for m in mensagens(resposta)))
         self.assertEqual(self.chamado.procedimentos.count(), 1)
 
-    def test_aguardar_chamado_sem_tecnico_atribui_a_quem_pediu(self):
+    def test_so_o_responsavel_interage(self):
+        acoes = {
+            'procedimento_add': {'tipo': 'publico', 'texto': 'x'}, 'aguardar_solicitante': {'texto': 'x'},
+            'aguardar_fornecedor': {'fornecedor': 'x', 'motivo': 'x'}, 'retomar': {}, 'fechar': {'notas': 'x'},
+            'informar_ativo': {'ativo': '1'}, 'movimentar_ativo': {}, 'substituir_ativo': {}, 'novo_link_ativacao': {},
+        }
+        intruso = criar_tecnico(first_name='Outro', last_name='Técnico')
         livre = criar_chamado()
-        cliente(self.tecnico).post(reverse('chamados:aguardar_solicitante', args=[livre.pk]), {'texto': 'Qual o ramal?'})
+        for chamado, aviso in (
+            (livre, 'Assuma o chamado primeiro.'),
+            (self.chamado, f'Este chamado está com {self.tecnico.get_full_name() or self.tecnico.username}.'),
+        ):
+            antes = Chamado.objects.filter(pk=chamado.pk).values('status', 'atendente', 'ativo').get()
+            eventos = chamado.eventos.count()
+            for acao, dados in acoes.items():
+                with self.subTest(acao=acao, aviso=aviso):
+                    resposta = cliente(intruso).post(reverse(f'chamados:{acao}', args=[chamado.pk]), dados, follow=True)
+                    self.assertEqual(mensagens(resposta), [aviso])
+            self.assertEqual(Chamado.objects.filter(pk=chamado.pk).values('status', 'atendente', 'ativo').get(), antes)
+            self.assertEqual((chamado.eventos.count(), chamado.procedimentos.count()), (eventos, 0))
+            pagina = cliente(intruso).get(reverse('chamados:detail', args=[chamado.pk]))
+            for trecho in ('id="compositor"', 'Colocar em espera', 'id="encerrarModal"', 'id="vincularAtivo"'):
+                self.assertNotContains(pagina, trecho)
+            self.assertContains(pagina, 'id="reatribuirModal"')
+            self.assertContains(pagina, 'Você não é o técnico deste chamado.')
 
-        livre.refresh_from_db()
-        self.assertEqual(livre.atendente, self.tecnico)
+        # Passando o chamado para si, o técnico já pode interagir.
+        cliente(intruso).post(self.url('reatribuir'), {'atendente': intruso.pk})
+        cliente(intruso).post(self.url('procedimento_add'), {'tipo': 'publico', 'texto': 'Assumi daqui.'})
+        self.assertTrue(self.chamado.procedimentos.filter(autor=intruso).exists())
 
     def test_retomar_chamado_que_nao_esta_aguardando(self):
         resposta = cliente(self.tecnico).post(self.url('retomar'), follow=True)

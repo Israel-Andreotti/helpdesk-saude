@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import views, views_equipamento
 
 app_name = 'chamados'
 
@@ -18,6 +18,7 @@ urlpatterns = [
     path('catalogo/categoria/<int:pk>/subcategorias/', views.SubcategoriaAdicionarView.as_view(), name='subcategoria_adicionar'),
     path('catalogo/subcategoria/<int:pk>/prioridade/', views.SubcategoriaPrioridadeView.as_view(), name='subcategoria_prioridade'),
     path('catalogo/subcategoria/<int:pk>/tipo/', views.SubcategoriaTipoView.as_view(), name='subcategoria_tipo'),
+    path('catalogo/subcategoria/<int:pk>/emprestimo/', views.SubcategoriaEmprestimoView.as_view(), name='subcategoria_emprestimo'),
     path('catalogo/subcategoria/<int:pk>/renomear/', views.SubcategoriaRenomearView.as_view(), name='subcategoria_renomear'),
     path('catalogo/subcategoria/<int:pk>/excluir/', views.SubcategoriaExcluirView.as_view(), name='subcategoria_excluir'),
     path('novo/', views.ChamadoCreateView.as_view(), name='create'),
@@ -27,11 +28,17 @@ urlpatterns = [
     path('<int:pk>/fechar/', views.ChamadoFecharView.as_view(), name='fechar'),
     path('<int:pk>/reatribuir/', views.ChamadoReatribuirView.as_view(), name='reatribuir'),
     path('<int:pk>/aguardar-solicitante/', views.ChamadoAguardarSolicitanteView.as_view(), name='aguardar_solicitante'),
+    path('<int:pk>/equipamento/', views_equipamento.InformarAtivoView.as_view(), name='informar_ativo'),
+    path('<int:pk>/equipamento/buscar/', views_equipamento.BuscarAtivoView.as_view(), name='buscar_ativo'),
+    path('<int:pk>/equipamento/movimentar/', views_equipamento.MovimentarAtivoView.as_view(), name='movimentar_ativo'),
+    path('<int:pk>/equipamento/substituir/', views_equipamento.SubstituirAtivoView.as_view(), name='substituir_ativo'),
+    path(
+        '<int:pk>/equipamento/cancelar/<int:movimentacao>/',
+        views_equipamento.CancelarMovimentacaoView.as_view(), name='cancelar_movimentacao',
+    ),
     path('<int:pk>/aguardar-fornecedor/', views.ChamadoAguardarFornecedorView.as_view(), name='aguardar_fornecedor'),
     path('<int:pk>/retomar/', views.ChamadoRetomarView.as_view(), name='retomar'),
     path('<int:pk>/responder/', views.ChamadoResponderView.as_view(), name='responder'),
     path('<int:pk>/reabrir/', views.ChamadoReabrirView.as_view(), name='reabrir'),
     path('<int:pk>/avaliar/', views.ChamadoAvaliarView.as_view(), name='avaliar'),
-    path('<int:pk>/movimentar-ativo/', views.ChamadoMovimentarAtivoView.as_view(), name='movimentar_ativo'),
-    path('<int:pk>/verificar-ativo/', views.ChamadoVerificarAtivoView.as_view(), name='verificar_ativo'),
 ]

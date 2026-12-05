@@ -29,6 +29,21 @@
 </div>
 {% endif %}
 
+{% if emprestimos_a_devolver %}
+<div class="alert alert-warning" role="alert">
+    {% for emp in emprestimos_a_devolver %}
+    <div><i class="bi bi-calendar-event" aria-hidden="true"></i> <strong>{{ emp.ativo }}:</strong> {% if emp.dias_atraso %}a devolução venceu em{% else %}devolva até{% endif %} {{ emp.devolver_ate|date:'d/m' }}.</div>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% if user.perfil != 'solicitante' %}{% emprestimos_atrasados user as atrasados %}{% if atrasados %}
+<div class="alert alert-danger d-flex flex-wrap justify-content-between align-items-center gap-2" role="alert">
+    <span><i class="bi bi-calendar-x" aria-hidden="true"></i> {% if atrasados|length == 1 %}<strong>{{ atrasados.0.ativo }}</strong> não foi devolvido no prazo.{% else %}<strong>{{ atrasados|length }} equipamentos</strong> não foram devolvidos no prazo.{% endif %}</span>
+    <a href="{% url 'ativos:emprestimos' %}" class="btn btn-sm btn-danger">Ver empréstimos</a>
+</div>
+{% endif %}{% endif %}
+
 {% if acessos_prontos %}
 {# Pedido de novo usuário atendido: o gestor pega o link de ativação no chamado e repassa ao funcionário. #}
 <div class="alert alert-success d-flex flex-column flex-md-row align-items-md-center gap-2" role="alert">
@@ -225,7 +240,7 @@
                 {% elif col.chave == 'prioridade' %}
                 <td data-col="prioridade"{% if not col.visivel %} class="d-none"{% endif %}><span class="badge rounded-pill {{ chamado.prioridade|prioridade_badge }}">{{ chamado.get_prioridade_display }}</span></td>
                 {% elif col.chave == 'impacto' %}
-                <td data-col="impacto" class="text-nowrap{% if not col.visivel %} d-none{% endif %}">{% impacto_badge chamado.impacto vazio=True %}</td>
+                <td data-col="impacto" class="text-nowrap{% if not col.visivel %} d-none{% endif %}">{% impacto_badge chamado.impacto vazio=True equipe=True %}</td>
                 {% elif col.chave == 'status' %}
                 <td data-col="status"{% if not col.visivel %} class="d-none"{% endif %}>
                     <span class="badge rounded-pill {{ chamado.status|status_badge }}">{{ chamado.get_status_display }}</span>

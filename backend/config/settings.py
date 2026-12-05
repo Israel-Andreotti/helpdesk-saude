@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
+    'whitenoise.runserver_nostatic',  # no runserver, o navegador confere o CSS/JS a cada carga (sem Ctrl+F5)
     'django.contrib.staticfiles',
     'axes',
 
@@ -159,6 +160,7 @@ AUTHENTICATION_BACKENDS = [
 
 # Proteção contra força bruta no login (django-axes): 5 senhas erradas seguidas para o mesmo
 # usuário a partir do mesmo IP bloqueiam novas tentativas por 15 minutos. Um login certo zera a conta.
+AXES_USERNAME_FORM_FIELD = 'username'  # nome do campo no formulário de login, que recebe a matrícula
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
 AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]

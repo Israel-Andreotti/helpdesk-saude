@@ -1,6 +1,3 @@
-import re
-import unicodedata
-
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
@@ -28,21 +25,6 @@ SENHA_TEMPORARIA_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456
 
 def gerar_senha_temporaria():
     return get_random_string(10, allowed_chars=SENHA_TEMPORARIA_CHARS)
-
-
-def sugerir_username(nome, sobrenome):
-    """Sugestão de login "nome.sobrenome" (sem acentos, minúsculo, último sobrenome), única no sistema."""
-    def limpar(texto):
-        texto = unicodedata.normalize('NFKD', texto or '').encode('ascii', 'ignore').decode().lower()
-        return re.sub(r'[^a-z0-9]', '', texto)
-
-    primeiro = limpar((nome or '').split()[0]) if (nome or '').split() else ''
-    ultimo = limpar((sobrenome or '').split()[-1]) if (sobrenome or '').split() else ''
-    base = '.'.join(p for p in (primeiro, ultimo) if p) or 'usuario'
-    sugestao, n = base, 2
-    while Usuario.objects.filter(username__iexact=sugestao).exists():
-        sugestao, n = f'{base}{n}', n + 1
-    return sugestao
 
 
 def perfil_redirect_url(usuario):
@@ -127,6 +109,8 @@ class UsuarioCadastroView(AtendenteRequiredMixin, CreateView):
                 motivo = 'O usuário deste pedido já foi criado.'
             elif self.solicitacao.chamado.encerrado:
                 motivo = 'Este chamado já foi fechado.'
+            elif self.solicitacao.chamado.atendente_id != request.user.pk:
+                motivo = self.solicitacao.chamado.motivo_nao_interagir()
             if motivo:
                 messages.error(request, motivo)
                 if self.solicitacao:
@@ -139,9 +123,8 @@ class UsuarioCadastroView(AtendenteRequiredMixin, CreateView):
         if self.solicitacao:
             s = self.solicitacao
             initial.update({
-                'first_name': s.first_name, 'last_name': s.last_name, 'email': s.email, 'telefone': s.telefone,
+                'nome_completo': s.nome_completo, 'email': s.email, 'telefone': s.telefone,
                 'setor': s.setor_id, 'perfil': Usuario.Perfil.SOLICITANTE,
-                'username': sugerir_username(s.first_name, s.last_name),
             })
         return initial
 
@@ -174,7 +157,7 @@ class UsuarioCadastroView(AtendenteRequiredMixin, CreateView):
         chamado.save(update_fields=['primeira_resposta_em', 'atualizado_em'])
         chamado.registrar_evento(
             EventoChamado.Tipo.USUARIO_CRIADO, self.request.user,
-            f'Criou o usuário "{usuario.username}" (matrícula {usuario.matricula}) e gerou o link de ativação.',
+            f'Criou o usuário {usuario.get_full_name()} (matrícula {usuario.matricula}) e gerou o link de ativação.',
         )
         return chamado
 
@@ -405,5 +388,5 @@ class AtivarContaView(auth_views.PasswordResetConfirmView):
             solicitacao.chamado.registrar_evento(
                 EventoChamado.Tipo.CONTA_ATIVADA, usuario, 'Ativou a conta e criou a própria senha.'
             )
-        messages.success(self.request, f'Conta ativada! Entre com o usuário "{usuario.username}" e a senha que você criou.')
+        messages.success(self.request, f'Conta ativada! Entre com a matrícula {usuario.matricula} e a senha que você criou.')
         return response

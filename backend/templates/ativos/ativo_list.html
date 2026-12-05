@@ -4,14 +4,17 @@
 <div class="container-xl px-0">
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <h1 class="h3 m-0"><i class="bi bi-pc-display"></i> Ativos</h1>
-    <a href="{% url 'ativos:cadastrar' %}" class="btn btn-primary"><i class="bi bi-plus-circle"></i> Cadastrar ativo</a>
+    <div class="d-flex gap-2">
+        <a href="{% url 'ativos:emprestimos' %}" class="btn btn-outline-primary"><i class="bi bi-calendar-check"></i> Empréstimos</a>
+        <a href="{% url 'ativos:cadastrar' %}" class="btn btn-primary"><i class="bi bi-plus-circle"></i> Cadastrar ativo</a>
+    </div>
 </div>
 
 <form method="get" class="hd-card mb-3">
     <div class="row g-2 align-items-end">
         <div class="col-12 col-lg-3">
             <label class="form-label small mb-1" for="f-q">Busca</label>
-            <input type="text" id="f-q" name="q" value="{{ f.q }}" class="form-control" placeholder="Marca, modelo ou patrimônio" autocomplete="off">
+            <input type="text" id="f-q" name="q" value="{{ f.q }}" class="form-control" placeholder="Patrimônio, série, modelo ou setor" autocomplete="off">
         </div>
         <div class="col-6 col-md-3 col-lg">
             <label class="form-label small mb-1" for="f-tipo">Tipo</label>
@@ -63,6 +66,7 @@
                 <th>Modelo</th>
                 <th>Tipo</th>
                 <th>Patrimônio</th>
+                <th>Nº de série</th>
                 <th>Status</th>
                 <th>Lotação</th>
                 <th class="pe-3"><span class="visually-hidden">Ações</span></th>
@@ -75,14 +79,9 @@
                 <td>{{ ativo.modelo }}</td>
                 <td>{{ ativo.get_tipo_display }}</td>
                 <td class="hd-codigo">{{ ativo.patrimonio }}</td>
+                <td>{{ ativo.numero_serie|default:'—' }}</td>
                 <td>
-                    {% if ativo.status == 'disponivel' %}
-                    <span class="badge rounded-pill status-resolvido">{{ ativo.get_status_display }}</span>
-                    {% elif ativo.status == 'em_uso' %}
-                    <span class="badge rounded-pill status-aberto">{{ ativo.get_status_display }}</span>
-                    {% else %}
-                    <span class="badge rounded-pill status-danificado">{{ ativo.get_status_display }}</span>
-                    {% endif %}
+                    {% include 'ativos/_status.html' %}
                 </td>
                 <td>{% include 'ativos/_lotacao.html' %}</td>
                 <td class="pe-3">
@@ -102,7 +101,7 @@
                 </td>
             </tr>
             {% empty %}
-            <tr><td colspan="7" class="text-center text-muted-hd py-5">
+            <tr><td colspan="8" class="text-center text-muted-hd py-5">
                 {% if buscou %}Nenhum ativo encontrado com esses filtros.{% else %}<i class="bi bi-search"></i> Preencha os filtros e clique em <strong>Buscar</strong> (sem filtros, lista todos).{% endif %}
             </td></tr>
             {% endfor %}

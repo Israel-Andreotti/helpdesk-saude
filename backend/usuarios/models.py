@@ -1,6 +1,7 @@
 import re
 
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser, UserManager
+from django.core.validators import RegexValidator
 from django.db import models
 
 # Partículas de nomes em português que ficam minúsculas no meio do nome ("João da Silva").
@@ -40,7 +41,19 @@ class Setor(models.Model):
         return self.nome
 
 
+class UsuarioManager(UserManager):
+    use_in_migrations = False
+
+    def create_superuser(self, username=None, email=None, password=None, **campos):
+        """`createsuperuser` pede a matrícula, não o username."""
+        campos.setdefault('perfil', Usuario.Perfil.ADMINISTRADOR)
+        return super().create_superuser(username or campos['matricula'], email, password, **campos)
+
+
 class Usuario(AbstractUser):
+    """Entra no sistema com matrícula e senha. O `username` do Django é só interno: não aparece nos
+    formulários e, em contas novas, é igual à matrícula."""
+
     class Perfil(models.TextChoices):
         ADMINISTRADOR = 'administrador', 'Administrador'
         ATENDENTE = 'atendente', 'Técnico'
@@ -61,7 +74,10 @@ class Usuario(AbstractUser):
         verbose_name='Setor de lotação',
         help_text='Setor padrão usado ao abrir um chamado.',
     )
-    matricula = models.CharField(max_length=20, unique=True, blank=True, editable=False)
+    matricula = models.CharField(
+        'Matrícula', max_length=20, unique=True, blank=True, editable=False,
+        validators=[RegexValidator(r'^\d{6}$', 'A matrícula tem 6 números.')],
+    )
     deve_trocar_senha = models.BooleanField(
         default=False,
         verbose_name='Deve trocar a senha no próximo login',
@@ -86,6 +102,9 @@ class Usuario(AbstractUser):
             'na listagem de usuários. Só pode ser concedido pelo Django admin.'
         ),
     )
+
+    objects = UsuarioManager()
+    USERNAME_FIELD = 'matricula'
 
     def is_administrador(self):
         return self.perfil == self.Perfil.ADMINISTRADOR
@@ -128,6 +147,8 @@ class Usuario(AbstractUser):
         self.last_name = padronizar_nome(self.last_name, continuacao=True)
         if not self.matricula:
             self.matricula = self._gerar_matricula()
+        if not self.username:
+            self.username = self.matricula
         if self.super_admin:
             # Superadmin sempre tem todas as permissões de administrador.
             self.perfil = self.Perfil.ADMINISTRADOR

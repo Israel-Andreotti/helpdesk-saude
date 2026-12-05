@@ -32,10 +32,11 @@
                     <a class="nav-link text-light{% if '/chamados/novo/' in request.path %} active{% endif %}" href="{% url 'chamados:create' %}"><i class="bi bi-plus-circle"></i> Abrir chamado</a>
                     {% else %}
                     {% respostas_nao_vistas user as qtd_respostas %}
+                    {% emprestimos_atrasados user as atrasados %}
                     <a class="nav-link text-light{% if request.path == '/chamados/' %} active{% endif %}" href="{% url 'chamados:list' %}"><i class="bi bi-list-task"></i> Fila de chamados <span id="hdBadgeRespostas" class="badge rounded-pill bg-info text-dark{% if not qtd_respostas %} d-none{% endif %}" title="Respostas de solicitantes que você ainda não viu">{{ qtd_respostas }}</span></a>
                     <a class="nav-link text-light{% if '/historico/' in request.path %} active{% endif %}" href="{% url 'chamados:historico' %}"><i class="bi bi-clock-history"></i> Histórico</a>
                     <a class="nav-link text-light{% if '/catalogo/' in request.path %} active{% endif %}" href="{% url 'chamados:catalogo' %}"><i class="bi bi-journal-text"></i> Catálogo de serviços</a>
-                    <a class="nav-link text-light{% if '/ativos/' in request.path %} active{% endif %}" href="{% url 'ativos:list' %}"><i class="bi bi-pc-display"></i> Ativos</a>
+                    <a class="nav-link text-light{% if '/ativos/' in request.path %} active{% endif %}" href="{% url 'ativos:list' %}"><i class="bi bi-pc-display"></i> Ativos{% if atrasados %} <span class="badge rounded-pill bg-danger" title="Empréstimos atrasados que você entregou">{{ atrasados|length }}</span>{% endif %}</a>
                     <a class="nav-link text-light{% if '/usuarios/' in request.path and '/setores' not in request.path %} active{% endif %}" href="{% url 'usuarios:list' %}"><i class="bi bi-people"></i> Usuários</a>
                     <a class="nav-link text-light{% if '/indicadores/' in request.path %} active{% endif %}" href="{% url 'indicadores:painel' %}"><i class="bi bi-graph-up"></i> Indicadores</a>
                     {% if user.perfil == 'administrador' %}
@@ -71,7 +72,8 @@
             </div>
             {% endif %}{% endfor %}
         </div>
-        {% for message in messages %}{% if message.level != DEFAULT_MESSAGE_LEVELS.SUCCESS %}
+        {# Mensagens com extra_tags "equipamento" são mostradas pela própria página, junto do campo. #}
+        {% for message in messages %}{% if message.level != DEFAULT_MESSAGE_LEVELS.SUCCESS and 'equipamento' not in message.extra_tags %}
         <div class="alert alert-{% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}danger{% else %}{{ message.level_tag }}{% endif %}" role="alert">{{ message }}</div>
         {% endif %}{% endfor %}
         <script>
