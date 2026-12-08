@@ -14,6 +14,8 @@ Definições:
 - Nível de serviço: fechados dentro do prazo de SLA / fechados com prazo medido.
 - Violações aguardando fornecedor: fechados fora do prazo cujo prazo venceu enquanto o chamado
   aguardava um fornecedor (o SLA não pausa nessa espera; o número só explica parte das violações).
+- Proporção do SLA em fornecedor: tempo aguardando fornecedores / SLA consumido (abertura -> fechamento,
+  sem as pausas), somando todos os fechados do período — inclusive os que não esperaram fornecedor.
 - CSAT: avaliações 4 ou 5 / avaliações (nota de 1 a 5 dada pelo solicitante após o fechamento).
   Classificação das notas (Chamado.CLASSIFICACAO_AVALIACAO): 5 muito satisfeito, 4 satisfeito,
   3 neutro, 2 insatisfeito, 1 muito insatisfeito; grupos: satisfeitos (4-5), neutros (3),
@@ -23,11 +25,11 @@ Definições:
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Q
-from django.db.models.functions import TruncDate, TruncMonth
+from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Q, Sum, Value
+from django.db.models.functions import Greatest, TruncDate, TruncMonth
 from django.utils import timezone
 
-from chamados.models import Chamado, NIVEIS_PRIORIDADE, Prioridade, TipoChamado
+from chamados.models import Chamado, NIVEIS_PRIORIDADE, Prioridade, TipoChamado, proporcao_fornecedor
 
 PERIODOS = {'7': 7, '30': 30, '90': 90, '365': 365}
 PERIODO_PADRAO = '30'
@@ -137,6 +139,7 @@ def visao_executiva(f):
         'nivel_servico_base': total_medidos,
         'violacoes_sla': violados.count(),
         'violacoes_fornecedor': violados.exclude(sla_vencido_fornecedor='').count(),
+        **_sla_fornecedor(fechados),
         'csat':_percentual(avaliados.filter(avaliacao__gte=4).count(), total_avaliados),
         'csat_media': avaliados.aggregate(media=Avg('avaliacao'))['media'],
         'csat_base': total_avaliados,
@@ -152,6 +155,21 @@ def visao_executiva(f):
         'por_prioridade': _por_prioridade(abertos),
         'por_tecnico': _por_tecnico(fechados),
         'por_tipo': _por_tipo(abertos, fechados),
+    }
+
+
+def _sla_fornecedor(fechados):
+    """Quanto do SLA consumido foi espera por fornecedor, e os chamados que mais esperaram."""
+    consumido = Greatest(
+        ExpressionWrapper(F('fechado_em') - F('criado_em') - F('sla_tempo_pausado'), output_field=DurationField()),
+        Value(timedelta(0), output_field=DurationField()),
+    )
+    total = fechados.aggregate(consumido=Sum(consumido), fornecedor=Sum('tempo_aguardando_fornecedor'))
+    com_espera = fechados.filter(tempo_aguardando_fornecedor__gt=timedelta(0))
+    return {
+        'sla_fornecedor': proporcao_fornecedor(total['consumido'] or timedelta(0), total['fornecedor']),
+        'chamados_fornecedor': com_espera.count(),
+        'maiores_esperas_fornecedor': list(com_espera.order_by('-tempo_aguardando_fornecedor')[:10]),
     }
 
 

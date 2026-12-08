@@ -6,7 +6,7 @@ from .models import Categoria, Chamado, EventoChamado, ProcedimentoEntry, SLAPri
 class SubcategoriaInline(admin.TabularInline):
     model = Subcategoria
     extra = 1
-    fields = ('nome', 'tipo', 'prioridade', 'pedido_usuario')
+    fields = ('nome', 'tipo', 'prioridade', 'pedido_usuario', 'emprestimo')
 
 
 @admin.register(Categoria)

@@ -116,6 +116,13 @@ document.addEventListener('DOMContentLoaded', function () {
         if (valorDesejado && (tsModelo.options[valorDesejado] || valorDesejado.indexOf(NOVO) === 0)) restaurar(tsModelo, valorDesejado);
     }
 
+    // Lote: colar (ou bipar) os números de série já ajusta a quantidade.
+    var series = document.getElementById('id_numeros_serie');
+    if (series) series.addEventListener('input', function () {
+        var linhas = series.value.split('\n').filter(function (l) { return l.trim(); }).length;
+        if (linhas) document.getElementById('id_quantidade').value = linhas;
+    });
+
     restaurar(tsMarca, valorInicial(selMarca));
     carregarModelos(valorInicial(selModelo));
     tsModelo.close();

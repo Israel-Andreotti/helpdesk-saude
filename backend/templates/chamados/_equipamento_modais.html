@@ -1,0 +1,55 @@
+{# Movimentar e substituir o equipamento vinculado. Valem só ao encerrar o chamado. #}
+<div class="modal fade" id="movimentarModal" tabindex="-1" aria-labelledby="movimentarTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+        <form method="post" action="{% url 'chamados:movimentar_ativo' chamado.pk %}" id="movimentarForm">
+            {% csrf_token %}<input type="hidden" name="encerrar">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title h5" id="movimentarTitulo">Movimentar equipamento</h2>
+                    <div class="small text-muted-hd">{{ chamado.ativo }} &middot; {{ chamado.ativo.lotacao_display }}</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                {% for campo in movimentar_form %}
+                <div class="mb-3" data-campo="{{ campo.name }}"><label class="form-label mb-1" for="{{ campo.id_for_label }}">{{ campo.label }}</label>{{ campo }}</div>
+                {% endfor %}
+            </div>
+            <div class="modal-footer">
+                <span class="small text-muted-hd me-auto">Vale ao encerrar o chamado</span>
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary">Registrar</button>
+            </div>
+        </form>
+    </div></div>
+</div>
+
+<div class="modal fade" id="substituirModal" tabindex="-1" aria-labelledby="substituirTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+        <form method="post" action="{% url 'chamados:substituir_ativo' chamado.pk %}" id="substituirForm">
+            {% csrf_token %}
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title h5" id="substituirTitulo">Substituir equipamento</h2>
+                    <div class="small text-muted-hd">{{ chamado.ativo }} volta para a TI</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label mb-1" for="substituirNovo">Novo equipamento</label>
+                    <select name="novo" id="substituirNovo" required data-busca-ativo="{% url 'chamados:buscar_ativo' chamado.pk %}?estoque=1"
+                            placeholder="Buscar no estoque da TI"></select>
+                </div>
+                {% for campo in substituir_form %}{% if campo.name != 'novo' %}
+                <div class="mb-3"><label class="form-label mb-1" for="{{ campo.id_for_label }}">{{ campo.label }}</label>{{ campo }}</div>
+                {% endif %}{% endfor %}
+            </div>
+            <div class="modal-footer">
+                <span class="small text-muted-hd me-auto">Vale ao encerrar o chamado</span>
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary">Substituir</button>
+            </div>
+        </form>
+    </div></div>
+</div>

@@ -1,0 +1,5 @@
+<div class="min-w-0">
+    <a href="{% url 'ativos:historico' mov.ativo_id %}" class="fw-semibold text-decoration-none">{{ mov.ativo }}</a>
+    <div>{{ mov.origem_display }} <i class="bi bi-arrow-right text-muted-hd" aria-label="para"></i> {{ mov.destino_display }}</div>
+    <div class="text-muted-hd">{% if mov.substitui %}No lugar de {{ mov.substitui.ativo }}{% else %}{{ mov.tipo_rotulo }}{% endif %}{% if mov.devolver_ate %} até {{ mov.devolver_ate|date:'d/m/Y' }}{% endif %}{% if mov.observacao %} &middot; {{ mov.observacao }}{% endif %}</div>
+</div>

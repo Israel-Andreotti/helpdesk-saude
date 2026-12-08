@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
@@ -44,6 +46,7 @@ class Ativo(models.Model):
     class Status(models.TextChoices):
         EM_USO = 'em_uso', 'Em uso'
         DISPONIVEL = 'disponivel', 'Disponível'
+        EM_MANUTENCAO = 'em_manutencao', 'Em manutenção'
         DANIFICADO = 'danificado', 'Danificado'
 
     # A marca vem do modelo (ativo.marca); assim marca e modelo nunca ficam inconsistentes.
@@ -51,6 +54,8 @@ class Ativo(models.Model):
     tipo = models.CharField(max_length=20, choices=Tipo.choices, default=Tipo.OUTRO)
     # Gerado automaticamente no save() (sequencial, a partir de 100001).
     patrimonio = models.CharField('Nº de patrimônio', max_length=50, unique=True, blank=True, editable=False)
+    numero_serie = models.CharField('Nº de série', max_length=60, blank=True, default='')
+    hostname = models.CharField('Hostname', max_length=60, blank=True, default='')
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.DISPONIVEL)
 
     # Lotação atual: OU num setor, OU atribuído a um funcionário (nunca os dois).
@@ -75,6 +80,12 @@ class Ativo(models.Model):
 
     class Meta:
         ordering = ['modelo__marca__nome', 'modelo__nome']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['numero_serie'], condition=~models.Q(numero_serie=''), name='ativo_numero_serie_unico',
+                violation_error_message='Já existe um ativo com este número de série.',
+            ),
+        ]
 
     @staticmethod
     def _gerar_patrimonio():
@@ -85,8 +96,8 @@ class Ativo(models.Model):
             .values_list('patrimonio', flat=True)
             .first()
         )
-        proximo = int(ultimo) + 1 if ultimo else 100001
-        return str(proximo)
+        # Nunca abaixo de 100001: patrimônios importados como "004512" não puxam a sequência para baixo.
+        return str(max(int(ultimo) + 1 if ultimo else 0, 100001))
 
     def save(self, *args, **kwargs):
         if not self.patrimonio:
@@ -123,8 +134,8 @@ class MovimentacaoAtivo(models.Model):
     origem e destino, data/hora e o técnico que executou.
 
     Duas origens possíveis:
-    - Via chamado: fica "pendente" (nada muda no ativo) até o chamado ser fechado; só então
-      é efetivada por efetivar(), que também captura a origem real naquele momento.
+    - Via chamado (ativos/servicos.py): fica "pendente" (nada muda no ativo) até o chamado ser fechado;
+      só então é efetivada por efetivar(), que também captura a origem real naquele momento.
     - Edição manual do ativo: já nasce efetivada, sem chamado vinculado.
 
     Os registros nunca são apagados: o ativo usa PROTECT e o Django admin é somente leitura.
@@ -133,6 +144,25 @@ class MovimentacaoAtivo(models.Model):
     class Status(models.TextChoices):
         PENDENTE = 'pendente', 'Pendente'
         EFETIVADA = 'efetivada', 'Efetivada'
+        CANCELADA = 'cancelada', 'Cancelada'
+
+    class Tipo(models.TextChoices):
+        TRANSFERENCIA = 'transferencia', 'Transferência'
+        EMPRESTIMO = 'emprestimo', 'Empréstimo'
+        MANUTENCAO = 'manutencao', 'Manutenção externa'
+        RECOLHIMENTO = 'recolhimento', 'Recolhimento para a TI'
+        SUBSTITUICAO = 'substituicao', 'Substituição'
+
+    # Vazio em edições manuais e em movimentações antigas.
+    tipo = models.CharField(max_length=20, choices=Tipo.choices, blank=True, default='')
+    observacao = models.CharField('Motivo', max_length=500, blank=True, default='')
+    # Situação do ativo ao efetivar; vazia = definida pelo destino.
+    status_destino = models.CharField(max_length=20, choices=Ativo.Status.choices, blank=True, default='')
+    # Troca 1 para 1: a entrega aponta para o recolhimento do equipamento que ela substitui.
+    substitui = models.OneToOneField('self', on_delete=models.PROTECT, null=True, blank=True, related_name='substituida_por')
+
+    # Empréstimo: data combinada para o equipamento voltar (muda se o prazo for prorrogado).
+    devolver_ate = models.DateField('Devolver até', null=True, blank=True)
 
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDENTE)
     efetivada_em = models.DateTimeField(null=True, blank=True)
@@ -168,10 +198,36 @@ class MovimentacaoAtivo(models.Model):
     def __str__(self):
         return f'Movimentação de {self.ativo} em {self.criado_em:%d/%m/%Y %H:%M}'
 
+    @classmethod
+    def emprestimos(cls):
+        """Equipamentos emprestados agora: o empréstimo termina na próxima movimentação efetivada do ativo."""
+        depois = cls.objects.filter(
+            ativo=models.OuterRef('ativo'), status=cls.Status.EFETIVADA, efetivada_em__gt=models.OuterRef('efetivada_em')
+        )
+        return cls.objects.filter(
+            ~models.Exists(depois), status=cls.Status.EFETIVADA, devolver_ate__isnull=False
+        ).order_by('devolver_ate', 'pk')
+
+    @classmethod
+    def emprestimos_atrasados(cls, tecnico):
+        """Entregues por este técnico e com a devolução vencida (aviso para ele cobrar)."""
+        return cls.emprestimos().filter(realizado_por=tecnico, devolver_ate__lt=timezone.localdate())
+
+    @classmethod
+    def emprestimos_a_devolver(cls, solicitante):
+        """Pedidos por este solicitante, vencidos ou a vencer até amanhã (aviso para ele devolver)."""
+        return cls.emprestimos().filter(
+            chamado__solicitante=solicitante, devolver_ate__lte=timezone.localdate() + timedelta(days=1)
+        )
+
+    @property
+    def dias_atraso(self):
+        return max((timezone.localdate() - self.devolver_ate).days, 0) if self.devolver_ate else 0
+
     @property
     def origem_display(self):
         if self.funcionario_origem_id:
-            return f'{self.funcionario_origem} (funcionário)'
+            return self.funcionario_origem.get_full_name() or self.funcionario_origem.username
         if self.setor_origem_id:
             return str(self.setor_origem)
         return 'Sem lotação'
@@ -179,10 +235,14 @@ class MovimentacaoAtivo(models.Model):
     @property
     def destino_display(self):
         if self.funcionario_destino_id:
-            return f'{self.funcionario_destino} (funcionário)'
+            return self.funcionario_destino.get_full_name() or self.funcionario_destino.username
         if self.setor_destino_id:
             return str(self.setor_destino)
         return 'Sem lotação'
+
+    @property
+    def tipo_rotulo(self):
+        return self.get_tipo_display() or ('Movimentação' if self.chamado_id else 'Edição manual')
 
     @property
     def data_hora(self):
@@ -191,13 +251,15 @@ class MovimentacaoAtivo(models.Model):
 
     def efetivar(self):
         """Aplica a movimentação pendente ao ativo, registrando a lotação real de origem neste momento."""
-        ativo = self.ativo
+        ativo = self.ativo = Ativo.objects.select_for_update().get(pk=self.ativo_id)
         self.setor_origem = ativo.setor
         self.funcionario_origem = ativo.funcionario
         ativo.setor = self.setor_destino
         ativo.funcionario = self.funcionario_destino
-        # Voltou pro estoque da TI fica disponível; qualquer outro destino está em uso.
-        if self.setor_destino_id and not self.funcionario_destino_id and self.setor_destino.nome == 'TI':
+        # Sem situação definida: voltou pro estoque da TI fica disponível; qualquer outro destino está em uso.
+        if self.status_destino:
+            ativo.status = self.status_destino
+        elif self.setor_destino_id and not self.funcionario_destino_id and self.setor_destino.nome == 'TI':
             ativo.status = Ativo.Status.DISPONIVEL
         else:
             ativo.status = Ativo.Status.EM_USO

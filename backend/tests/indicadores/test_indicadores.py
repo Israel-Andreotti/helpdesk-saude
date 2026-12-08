@@ -68,6 +68,17 @@ class VisaoExecutivaTests(CenarioIndicadores):
         self.assertEqual((dados['violacoes_sla'], dados['violacoes_fornecedor']), (1, 1))
         self.assertEqual(dados['nivel_servico'], 75.0)  # o SLA não pausa: continua violado
 
+    def test_proporcao_do_sla_aguardando_fornecedor(self):
+        self.assertIsNone(visao_executiva(self.filtros())['sla_fornecedor'])
+
+        # Fechados consumiram 4+6+8+10 = 28h; o que levou 10h ficou 7h com o fornecedor: 25% do total, 70% dele.
+        Chamado.objects.filter(fechado_no_prazo=False).update(tempo_aguardando_fornecedor=timedelta(hours=7))
+        dados = visao_executiva(self.filtros())
+        self.assertEqual((dados['sla_fornecedor']['percentual'], dados['chamados_fornecedor']), (25, 1))
+        self.assertEqual(dados['maiores_esperas_fornecedor'][0].sla_proporcao_fornecedor['percentual'], 70)
+        pagina = cliente(criar_admin()).get(reverse('indicadores:painel'), {'visao': 'executiva'})
+        self.assertContains(pagina, '25% do SLA consumido')
+
     def test_taxa_de_reabertura(self):
         self.assertEqual(visao_executiva(self.filtros())['reabertura'], 25.0)  # 1 de 4
 

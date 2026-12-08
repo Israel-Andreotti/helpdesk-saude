@@ -36,11 +36,19 @@ DESCRICAO_IMPACTO = {
     Impacto.VARIOS_SETORES: 'Afeta outros setores ou o atendimento a pacientes.',
 }
 ICONE_IMPACTO = {Impacto.INDIVIDUAL: 'bi-person', Impacto.SETOR: 'bi-people', Impacto.VARIOS_SETORES: 'bi-buildings'}
+# Os rótulos acima são escritos por quem abre ("Só eu", "Meu setor"); para a equipe, a mesma
+# informação do ponto de vista de quem atende (fila e detalhe do chamado).
+ROTULO_IMPACTO_EQUIPE = {Impacto.INDIVIDUAL: 'Individual', Impacto.SETOR: 'Setor', Impacto.VARIOS_SETORES: 'Vários setores'}
+DESCRICAO_IMPACTO_EQUIPE = {
+    Impacto.INDIVIDUAL: 'Afeta só o solicitante.',
+    Impacto.SETOR: 'Afeta o setor do solicitante ou vários colegas.',
+    Impacto.VARIOS_SETORES: 'Afeta outros setores ou o atendimento a pacientes.',
+}
 
 
 # Código de exibição do chamado: prefixo do tipo + número sequencial próprio de cada tipo
-# (INC000001, REQ000001...). Os números vêm de sequências do PostgreSQL (criadas na migration
-# 0021), seguras para aberturas simultâneas. O id interno (pk) continua sendo usado em URLs e FKs.
+# (INC000001, REQ000001...). No PostgreSQL os números vêm de sequências (criadas na migration
+# 0021), seguras para aberturas simultâneas; no SQLite local, do maior código já usado. O id interno (pk) continua sendo usado em URLs e FKs.
 PREFIXO_CODIGO = {TipoChamado.INCIDENTE: 'INC', TipoChamado.REQUISICAO: 'REQ'}
 SEQUENCIA_CODIGO = {TipoChamado.INCIDENTE: 'chamados_codigo_inc_seq', TipoChamado.REQUISICAO: 'chamados_codigo_req_seq'}
 DIGITOS_CODIGO = 6
@@ -51,6 +59,10 @@ def formatar_codigo(tipo, numero):
 
 
 def proximo_codigo(tipo):
+    if connection.vendor != 'postgresql':
+        ultimo = (Chamado.objects.filter(codigo__startswith=PREFIXO_CODIGO[tipo])
+                  .aggregate(m=models.Max('codigo'))['m'])
+        return formatar_codigo(tipo, int(ultimo[len(PREFIXO_CODIGO[tipo]):]) + 1 if ultimo else 1)
     with connection.cursor() as cursor:
         cursor.execute('SELECT nextval(%s)', [SEQUENCIA_CODIGO[tipo]])
         return formatar_codigo(tipo, cursor.fetchone()[0])
@@ -113,6 +125,10 @@ class Subcategoria(models.Model):
                   'Exclusão: pede nome completo e matrícula. Ambos só para gestores (solicitantes VIP).',
     )
 
+    emprestimo = models.BooleanField(
+        'Empréstimo', default=False, help_text='O solicitante informa a data de devolução do equipamento.',
+    )
+
     class Meta:
         ordering = ['nome']
         unique_together = ('categoria', 'nome')
@@ -148,6 +164,19 @@ class SLAPrioridade(models.Model):
 
     def __str__(self):
         return f'{self.get_prioridade_display()} — {self.horas}h'
+
+
+def proporcao_fornecedor(consumido, fornecedor):
+    """Parte do SLA consumido que foi espera por fornecedor, para um chamado ou para a soma de vários
+    (indicadores). None se não houve espera."""
+    if not fornecedor or consumido <= timedelta(0):
+        return None
+    fornecedor = min(fornecedor, consumido)
+    percentual = round(fornecedor / consumido * 100)
+    return {
+        'consumido': consumido, 'fornecedor': fornecedor, 'percentual': percentual,
+        'rotulo': f'{percentual}%' if percentual else '<1%',
+    }
 
 
 class Chamado(models.Model):
@@ -242,6 +271,8 @@ class Chamado(models.Model):
         null=True,
         blank=True,
     )
+    # Empréstimo: quando o equipamento volta. Pedida pelo solicitante; acompanha a data combinada na entrega.
+    devolver_ate = models.DateField('Devolver até', null=True, blank=True)
 
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
@@ -450,6 +481,12 @@ class Chamado(models.Model):
                 self.prazo_sla += pausa
             self.sla_pausado_em = None
 
+    def motivo_nao_interagir(self):
+        """Aviso para o técnico que tenta agir num chamado que não é dele."""
+        if self.atendente_id:
+            return f'Este chamado está com {self.atendente.get_full_name() or self.atendente.username}.'
+        return 'Assuma o chamado primeiro.'
+
     @property
     def em_espera(self):
         """Aguardando o solicitante ou um fornecedor: a ação disponível passa a ser retomar."""
@@ -549,6 +586,16 @@ class Chamado(models.Model):
         return max(0, min(100, round(decorrido / total * 100)))
 
     @property
+    def tempo_sla_consumido(self):
+        """Tempo de SLA já gasto: da abertura até agora (ou até a pausa/fechamento), sem as pausas."""
+        fim = self.sla_pausado_em or self.fechado_em or timezone.now()
+        return max(fim - self.criado_em - self.sla_tempo_pausado, timedelta(0))
+
+    @property
+    def sla_proporcao_fornecedor(self):
+        return proporcao_fornecedor(self.tempo_sla_consumido, self.tempo_total_aguardando_fornecedor)
+
+    @property
     def sla_cor(self):
         if self.sla_pausado:
             return 'pausado'
@@ -620,6 +667,8 @@ class EventoChamado(models.Model):
         FECHADO = 'fechado', 'Fechamento'
         AVALIADO = 'avaliado', 'Avaliação'
         MOVIMENTACAO = 'movimentacao', 'Movimentação de ativo'
+        # Equipamento afetado informado (ou removido) no atendimento — item de configuração (ITIL).
+        EQUIPAMENTO = 'equipamento', 'Equipamento informado'
         USUARIO_CRIADO = 'usuario_criado', 'Usuário criado'
         CONTA_ATIVADA = 'conta_ativada', 'Conta ativada'
 
@@ -628,7 +677,7 @@ class EventoChamado(models.Model):
         'aguardando': 'bi-pause-circle', 'aguardando_fornec': 'bi-truck', 'retomado': 'bi-play-circle',
         'respondido': 'bi-reply',
         'resolvido': 'bi-check-circle', 'reaberto': 'bi-arrow-counterclockwise', 'fechado': 'bi-lock',
-        'avaliado': 'bi-star', 'movimentacao': 'bi-pc-display', 'usuario_criado': 'bi-person-plus',
+        'avaliado': 'bi-star', 'movimentacao': 'bi-pc-display', 'equipamento': 'bi-pc-display', 'usuario_criado': 'bi-person-plus',
         'conta_ativada': 'bi-person-check',
     }
 

@@ -15,7 +15,6 @@ from tests.fabricas import (
     cliente, criar_setor, criar_solicitante, criar_subcategoria, criar_tecnico, mensagens,
 )
 from usuarios.models import Usuario
-from usuarios.views import sugerir_username
 
 SENHA_NOVA = 'Hosp1tal-Seguro'
 
@@ -42,10 +41,11 @@ class PedidoDeNovoUsuarioTests(TestCase):
         self.abrir()
         chamado = Chamado.objects.get(solicitacao_usuario__email='joao@hospital.test')
         tecnico = cliente(self.tecnico)
+        tecnico.post(reverse('chamados:pegar', args=[chamado.pk]))
         url = reverse('usuarios:cadastrar') + f'?chamado={chamado.pk}'
         inicial = tecnico.get(url).context['form'].initial
         dados = {campo: inicial.get(campo, '') for campo in
-                 ('username', 'first_name', 'last_name', 'email', 'telefone', 'perfil', 'setor')}
+                 ('nome_completo', 'email', 'telefone', 'perfil', 'setor')}
         resposta = tecnico.post(url, dados)
         return chamado, resposta
 
@@ -81,7 +81,7 @@ class PedidoDeNovoUsuarioTests(TestCase):
         self.assertRedirects(resposta, reverse('chamados:detail', args=[chamado.pk]))
         solicitacao = SolicitacaoUsuario.objects.get(chamado=chamado)
         usuario = solicitacao.usuario
-        self.assertEqual(usuario.username, 'joao.avila')
+        self.assertEqual(usuario.username, usuario.matricula)
         self.assertEqual(usuario.setor, self.setor)
         self.assertFalse(usuario.has_usable_password())  # não entra até ativar
         self.assertTrue(solicitacao.link_ativacao.startswith('/usuarios/ativar/'))
@@ -103,6 +103,14 @@ class PedidoDeNovoUsuarioTests(TestCase):
         resposta = cliente(self.tecnico).get(reverse('usuarios:cadastrar') + f'?chamado={chamado.pk}', follow=True)
         self.assertTrue(any('já foi criado' in m for m in mensagens(resposta)))
 
+    def test_so_o_responsavel_cria_o_usuario(self):
+        self.abrir()
+        chamado = Chamado.objects.get(solicitacao_usuario__email='joao@hospital.test')
+        resposta = cliente(self.tecnico).get(reverse('usuarios:cadastrar') + f'?chamado={chamado.pk}', follow=True)
+
+        self.assertRedirects(resposta, reverse('chamados:detail', args=[chamado.pk]))
+        self.assertIn('Assuma o chamado primeiro.', mensagens(resposta))
+
     # ---- ativação
 
     def test_funcionario_ativa_pelo_link_e_o_link_nao_vale_de_novo(self):
@@ -114,7 +122,7 @@ class PedidoDeNovoUsuarioTests(TestCase):
         self.assertTrue(formulario.context['validlink'])
         anonimo.post(formulario.redirect_chain[-1][0], {'new_password1': SENHA_NOVA, 'new_password2': SENHA_NOVA})
 
-        usuario = Usuario.objects.get(username='joao.avila')
+        usuario = Usuario.objects.get(email='joao@hospital.test')
         self.assertTrue(usuario.check_password(SENHA_NOVA))
         solicitacao = SolicitacaoUsuario.objects.get(chamado=chamado)
         self.assertIsNotNone(solicitacao.ativado_em)
@@ -196,10 +204,3 @@ class PedidoDeExclusaoEAlteracaoTests(TestCase):
     def test_alteracao_continua_exigindo_descricao(self):
         resposta = self.abrir(self.comum, self.alteracao)
         self.assertIn('descricao', resposta.context['form'].errors)
-
-
-class SugestaoDeLoginTests(TestCase):
-    def test_sem_acentos_primeiro_e_ultimo_nome_e_unico(self):
-        self.assertEqual(sugerir_username('José Carlos', 'de Araújo'), 'jose.araujo')
-        criar_solicitante(username='jose.araujo')
-        self.assertEqual(sugerir_username('José', 'Araújo'), 'jose.araujo2')

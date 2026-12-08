@@ -2,7 +2,7 @@
 ele ainda não existir. Roda a cada inicialização em produção (start.sh), por isso NUNCA altera uma
 conta existente: senha, perfil e status trocados depois pelo próprio sistema são preservados.
 
-Para recuperar o acesso a uma conta existente, use `python manage.py changepassword <usuário>`
+Para recuperar o acesso a uma conta existente, use `python manage.py changepassword <matrícula>`
 num shell da hospedagem (ou o Django admin com outro superusuário)."""
 
 import os
@@ -26,8 +26,11 @@ class Command(BaseCommand):
             self.stdout.write('DJANGO_SUPERUSER_USERNAME/DJANGO_SUPERUSER_PASSWORD não definidas: nenhum administrador criado.')
             return
 
-        if Usuario.objects.filter(username__iexact=username).exists():
-            self.stdout.write(f'Administrador inicial "{username}" já existe: conta e senha preservadas.')
+        existente = Usuario.objects.filter(username__iexact=username).first()
+        if existente:
+            self.stdout.write(
+                f'Administrador inicial "{username}" já existe (matrícula {existente.matricula}): conta e senha preservadas.'
+            )
             return
 
         usuario = Usuario(
@@ -48,4 +51,4 @@ class Command(BaseCommand):
             self.stdout.write(f'Administrador inicial "{username}" já existe: conta e senha preservadas.')
             return
         auditoria.info('Administrador inicial "%s" (id %s) criado a partir das variáveis de ambiente.', username, usuario.pk)
-        self.stdout.write(self.style.SUCCESS(f'Administrador inicial "{username}" criado.'))
+        self.stdout.write(self.style.SUCCESS(f'Administrador inicial "{username}" criado: entre com a matrícula {usuario.matricula}.'))

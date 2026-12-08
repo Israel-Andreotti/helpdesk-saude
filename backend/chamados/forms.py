@@ -1,6 +1,10 @@
 import re
 
 from django import forms
+from django.utils import timezone
+
+from ativos.models import Ativo, MovimentacaoAtivo
+from usuarios.models import Setor, Usuario
 
 from .models import (
     DESCRICAO_IMPACTO, ICONE_IMPACTO, Categoria, Chamado, Impacto, ProcedimentoEntry, SLAPrioridade, Subcategoria,
@@ -49,7 +53,33 @@ class SubcategoriaSelect(PlaceholderSelect):
             option['attrs']['data-tipo'] = subcategoria.get_tipo_display()
             if subcategoria.pedido_usuario:
                 option['attrs']['data-pedido-usuario'] = subcategoria.pedido_usuario
+            if subcategoria.emprestimo:
+                option['attrs']['data-emprestimo'] = '1'
         return option
+
+
+class DataFuturaInput(forms.DateInput):
+    """Calendário do navegador, só com as datas a partir de hoje."""
+
+    input_type = 'date'
+
+    def __init__(self):
+        super().__init__(format='%Y-%m-%d', attrs={'class': 'form-control'})
+
+    def get_context(self, name, value, attrs):
+        return super().get_context(name, value, {'min': timezone.localdate().isoformat(), **(attrs or {})})
+
+
+def campo_devolucao(**kwargs):
+    """Data de devolução de um empréstimo."""
+    def nao_passou(data):
+        if data < timezone.localdate():
+            raise forms.ValidationError('Escolha uma data a partir de hoje.')
+
+    return forms.DateField(
+        label='Devolver até', validators=[nao_passou], error_messages={'required': 'Informe a data de devolução.'},
+        widget=DataFuturaInput(), **kwargs,
+    )
 
 
 class ChamadoCreateForm(forms.ModelForm):
@@ -57,6 +87,9 @@ class ChamadoCreateForm(forms.ModelForm):
     # o campo quando a subcategoria escolhida é incidente. Vários setores sobe a prioridade (Chamado.save).
     impacto = forms.ChoiceField(label='Quem é afetado pelo problema?', choices=Impacto.choices, required=False,
                                 widget=forms.RadioSelect)
+
+    # Só nas subcategorias de empréstimo (obrigatória nelas, ver clean).
+    devolver_ate = campo_devolucao(required=False)
 
     # Dados do funcionário: só para a subcategoria de criação de usuário, que apenas gestores
     # (solicitantes VIP) podem abrir. O template mostra estes campos ao escolhê-la.
@@ -83,7 +116,7 @@ class ChamadoCreateForm(forms.ModelForm):
 
     class Meta:
         model = Chamado
-        fields = ['categoria', 'subcategoria', 'impacto', 'setor', 'descricao']
+        fields = ['categoria', 'subcategoria', 'impacto', 'devolver_ate', 'setor', 'descricao']
         widgets = {
             'categoria': PlaceholderSelect(attrs={'class': 'form-select', 'id': 'id_categoria'}),
             'subcategoria': SubcategoriaSelect(attrs={'class': 'form-select', 'id': 'id_subcategoria'}),
@@ -129,6 +162,11 @@ class ChamadoCreateForm(forms.ModelForm):
                 self.add_error('impacto', 'Informe quem é afetado pelo problema.')
         else:
             cleaned_data['impacto'] = ''  # requisição não tem impacto
+        if not (subcategoria and subcategoria.emprestimo):
+            cleaned_data['devolver_ate'] = None
+            self.errors.pop('devolver_ate', None)
+        elif not cleaned_data.get('devolver_ate') and 'devolver_ate' not in self.errors:
+            self.add_error('devolver_ate', 'Informe a data de devolução.')
         if subcategoria and subcategoria.so_gestor and not self.pode_pedir_usuario:
             self.add_error('subcategoria', 'Somente gestores (solicitantes VIP) podem pedir a criação ou exclusão de usuários.')
         if subcategoria and subcategoria.exclui_usuario:
@@ -245,3 +283,85 @@ class ProcedimentoEntryForm(forms.ModelForm):
         if tipo not in (ProcedimentoEntry.Tipo.PUBLICO, ProcedimentoEntry.Tipo.INTERNO):
             raise forms.ValidationError('Tipo de registro inválido.')
         return tipo
+
+
+class ResponsavelSelect(forms.Select):
+    """Cada pessoa leva o setor (data-setor): o modal só mostra as do setor de destino."""
+
+    def create_option(self, name, value, *args, **kwargs):
+        opcao = super().create_option(name, value, *args, **kwargs)
+        if value:
+            opcao['attrs']['data-setor'] = value.instance.setor_id
+        return opcao
+
+
+class ResponsavelField(forms.ModelChoiceField):
+    def label_from_instance(self, usuario):
+        return usuario.get_full_name() or usuario.username
+
+
+def campo_situacao():
+    Status = Ativo.Status
+    return forms.ChoiceField(
+        label='Situação do equipamento recolhido', required=False, widget=forms.Select(attrs={'class': 'form-select'}),
+        choices=[(s.value, s.label) for s in (Status.DISPONIVEL, Status.EM_MANUTENCAO, Status.DANIFICADO)],
+    )
+
+
+class MotivoForm(forms.Form):
+    observacao = forms.CharField(
+        label='Motivo', max_length=500, widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 2}),
+        error_messages={'required': 'Informe o motivo.'},
+    )
+
+
+class MovimentarAtivoForm(MotivoForm):
+    Tipo = MovimentacaoAtivo.Tipo
+
+    tipo = forms.ChoiceField(
+        label='Tipo', choices=[c for c in MovimentacaoAtivo.Tipo.choices if c[0] != MovimentacaoAtivo.Tipo.SUBSTITUICAO],
+        widget=forms.Select(attrs={'class': 'form-select'}),
+    )
+    setor = forms.ModelChoiceField(
+        Setor.objects.order_by('nome'), label='Setor de destino', required=False, empty_label='Selecione',
+        widget=forms.Select(attrs={'class': 'form-select'}),
+    )
+    funcionario = ResponsavelField(
+        Usuario.objects.filter(is_active=True, super_admin=False).exclude(setor=None).order_by('first_name', 'last_name'),
+        label='Responsável (opcional)', required=False, empty_label='Ninguém',
+        widget=ResponsavelSelect(attrs={'class': 'form-select'}),
+    )
+    devolver_ate = campo_devolucao(required=False)
+    status = campo_situacao()
+    field_order = ['tipo', 'setor', 'funcionario', 'devolver_ate', 'status', 'observacao']
+
+    def clean(self):
+        dados = super().clean()
+        if dados.get('tipo') in (self.Tipo.TRANSFERENCIA, self.Tipo.EMPRESTIMO):
+            setor, pessoa = dados.get('setor'), dados.get('funcionario')
+            if not setor:
+                self.add_error('setor', 'Escolha o setor de destino.')
+            elif pessoa and pessoa.setor_id != setor.pk:
+                self.add_error('funcionario', f'O responsável não é do setor {setor}.')
+        if dados.get('tipo') != self.Tipo.EMPRESTIMO:
+            self.errors.pop('devolver_ate', None)
+        elif not dados.get('devolver_ate') and 'devolver_ate' not in self.errors:
+            self.add_error('devolver_ate', 'Informe a data de devolução.')
+        return dados
+
+
+class SubstituirAtivoForm(MotivoForm):
+    novo = forms.ModelChoiceField(Ativo.objects.all(), error_messages={
+        'required': 'Escolha o novo equipamento.', 'invalid_choice': 'Escolha o novo equipamento.',
+    })
+    status = campo_situacao()
+    field_order = ['novo', 'status', 'observacao']
+
+
+class DevolverForm(forms.Form):
+    status = campo_situacao()
+
+
+class ProrrogarForm(MotivoForm):
+    devolver_ate = campo_devolucao()
+    field_order = ['devolver_ate', 'observacao']

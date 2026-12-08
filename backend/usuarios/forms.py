@@ -7,9 +7,11 @@ from .models import Setor, Usuario
 
 
 class LoginForm(AuthenticationForm):
+    error_messages = {**AuthenticationForm.error_messages, 'invalid_login': 'Matrícula ou senha incorreta.'}
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['username'].widget.attrs.update({'class': 'form-control', 'autofocus': True})
+        self.fields['username'].widget.attrs.update({'class': 'form-control', 'autofocus': True, 'inputmode': 'numeric'})
         self.fields['password'].widget.attrs.update({'class': 'form-control'})
 
 
@@ -32,18 +34,18 @@ class AtivarContaForm(SetPasswordForm):
         self.fields['new_password2'].widget.attrs.update({'class': 'form-control'})
 
 
-class UsuarioCadastroForm(forms.ModelForm):
+class UsuarioForm(forms.ModelForm):
+    """Base do cadastro e da edição de usuário."""
+
     class Meta:
         model = Usuario
-        fields = ['username', 'first_name', 'last_name', 'email', 'telefone', 'perfil', 'setor', 'vip']
+        fields = ['first_name', 'last_name', 'email', 'telefone', 'perfil', 'setor', 'vip']
         labels = {
-            'username': 'Usuário (login)',
             'first_name': 'Nome',
             'last_name': 'Sobrenome',
             'vip': 'Solicitante VIP',
         }
         widgets = {
-            'username': forms.TextInput(attrs={'class': 'form-control'}),
             'first_name': forms.TextInput(attrs={'class': 'form-control'}),
             'last_name': forms.TextInput(attrs={'class': 'form-control'}),
             'email': forms.EmailInput(attrs={'class': 'form-control'}),
@@ -68,19 +70,9 @@ class UsuarioCadastroForm(forms.ModelForm):
         if Usuario.Perfil.ADMINISTRADOR not in permitidos:
             self.fields['perfil'].help_text = 'Perfis de técnico e administrador só são concedidos por um administrador.'
         for campo in ('first_name', 'last_name', 'email'):
-            self.fields[campo].required = True
+            if campo in self.fields:
+                self.fields[campo].required = True
         self.fields['setor'].empty_label = 'Selecione um setor'
-        if 'username' in self.fields:
-            # As regras do login (texto padrão do Django) aparecem num tooltip ao focar o campo, não na tela.
-            campo = self.fields['username']
-            campo.widget.attrs.update({
-                'data-bs-toggle': 'tooltip',
-                'data-bs-trigger': 'focus',
-                'data-bs-placement': 'top',
-                'data-bs-title': 'Até 150 caracteres: letras, números e @ . + - _ (sem espaços).',
-                'autocomplete': 'off',
-            })
-            campo.help_text = ''
 
     def clean_telefone(self):
         telefone = self.cleaned_data.get('telefone', '')
@@ -92,8 +84,27 @@ class UsuarioCadastroForm(forms.ModelForm):
         return digitos
 
 
-class UsuarioEditarForm(UsuarioCadastroForm):
-    class Meta(UsuarioCadastroForm.Meta):
+class UsuarioCadastroForm(UsuarioForm):
+    """O nome é digitado inteiro e guardado em nome e sobrenome."""
+
+    nome_completo = forms.CharField(
+        label='Nome completo', max_length=150,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'autocomplete': 'off', 'autofocus': True}),
+    )
+
+    class Meta(UsuarioForm.Meta):
+        fields = ['email', 'telefone', 'perfil', 'setor', 'vip']
+
+    def clean_nome_completo(self):
+        primeiro, _, resto = ' '.join(self.cleaned_data['nome_completo'].split()).partition(' ')
+        if not resto:
+            raise forms.ValidationError('Informe nome e sobrenome.')
+        self.instance.first_name, self.instance.last_name = primeiro, resto
+        return f'{primeiro} {resto}'
+
+
+class UsuarioEditarForm(UsuarioForm):
+    class Meta(UsuarioForm.Meta):
         fields = ['first_name', 'last_name', 'email', 'telefone', 'perfil', 'setor', 'vip']
 
 

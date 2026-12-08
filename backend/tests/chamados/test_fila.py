@@ -285,21 +285,19 @@ class ImpactoNaFilaTests(TestCase):
         chaves = [c['chave'] for c in cliente(self.tecnico).get(URL).context['colunas']]
         self.assertEqual(chaves[:5], ['codigo', 'titulo', 'prioridade', 'impacto', 'status'])
 
-    def test_detalhe_mostra_painel_de_impacto_para_a_equipe(self):
+    def test_detalhe_mostra_o_impacto_so_no_selo_do_cabecalho(self):
         url = reverse('chamados:detail', args=[self.varios.pk])
 
-        equipe = cliente(self.tecnico).get(url)
-        self.assertContains(equipe, 'hd-impacto-painel impacto-varios_setores')
-        self.assertContains(equipe, 'Este impacto eleva a prioridade em um nível na abertura')
+        for usuario in (self.tecnico, self.varios.solicitante):
+            with self.subTest(usuario=usuario):
+                resposta = cliente(usuario).get(url)
+                self.assertContains(resposta, 'Impacto: Vários setores', count=1)
+                self.assertContains(resposta, 'hd-impacto-badge impacto-varios_setores')
 
-        solicitante = cliente(self.varios.solicitante).get(url)
-        self.assertNotContains(solicitante, 'hd-impacto-painel')
-        self.assertContains(solicitante, 'Impacto: Vários setores')  # o selo continua
-
-    def test_sem_impacto_nao_mostra_painel(self):
+    def test_sem_impacto_nao_mostra_selo(self):
         resposta = cliente(self.tecnico).get(reverse('chamados:detail', args=[self.requisicao.pk]))
 
-        self.assertNotContains(resposta, 'hd-impacto-painel')
+        self.assertNotContains(resposta, 'hd-impacto-badge')
 
 
 class AbasMeusChamadosTests(TestCase):

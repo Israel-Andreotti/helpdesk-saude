@@ -26,7 +26,7 @@ PERFIS = Usuario.Perfil
 
 def dados_cadastro(username, perfil):
     return {
-        'username': username, 'first_name': 'Novo', 'last_name': 'Usuário', 'email': f'{username}@exemplo.com',
+        'nome_completo': 'Novo Usuário', 'email': f'{username}@exemplo.com',
         'telefone': '', 'perfil': perfil, 'setor': criar_setor().pk,
     }
 
@@ -84,7 +84,7 @@ class EscalonamentoDePrivilegioTests(TestCase):
 
                 self.assertEqual(resposta.status_code, 200)  # formulário de volta, com erro
                 self.assertIn('perfil', resposta.context['form'].errors)
-                self.assertFalse(Usuario.objects.filter(username=username).exists())
+                self.assertFalse(Usuario.objects.filter(email=f'{username}@exemplo.com').exists())
 
     def test_tecnico_ve_so_o_perfil_solicitante_no_cadastro(self):
         form = self.c.get(reverse('usuarios:cadastrar')).context['form']
@@ -95,7 +95,7 @@ class EscalonamentoDePrivilegioTests(TestCase):
         with self.assertLogs('usuarios.auditoria', level='INFO') as logs:
             resposta = self.c.post(reverse('usuarios:cadastrar'), dados_cadastro('novo.solic', PERFIS.SOLICITANTE))
 
-        usuario = Usuario.objects.get(username='novo.solic')
+        usuario = Usuario.objects.get(email='novo.solic@exemplo.com')
         self.assertEqual(usuario.perfil, PERFIS.SOLICITANTE)
         self.assertIn('criado com perfil "solicitante"', logs.output[0])
         self.assertNotIn(resposta.context['senha_temporaria'], '\n'.join(logs.output))
@@ -105,7 +105,7 @@ class EscalonamentoDePrivilegioTests(TestCase):
         for perfil in (PERFIS.ADMINISTRADOR, PERFIS.ATENDENTE):
             with self.subTest(perfil=perfil):
                 c.post(reverse('usuarios:cadastrar'), dados_cadastro(f'priv.{perfil}', perfil))
-                self.assertEqual(Usuario.objects.get(username=f'priv.{perfil}').perfil, perfil)
+                self.assertEqual(Usuario.objects.get(email=f'priv.{perfil}@exemplo.com').perfil, perfil)
 
     def test_tecnico_nao_promove_solicitante(self):
         solicitante = criar_solicitante()
@@ -176,7 +176,7 @@ class EscalonamentoDePrivilegioTests(TestCase):
             resposta = cliente().post(url)
             self.assertEqual(resposta.status_code, 302)
             self.assertTrue(resposta.url.startswith(reverse('usuarios:login')))
-        self.assertFalse(Usuario.objects.filter(username='solic.escalada').exists())
+        self.assertFalse(Usuario.objects.filter(email='solic.escalada@exemplo.com').exists())
         alvo.refresh_from_db()
         self.assertTrue(alvo.check_password(SENHA))
         self.assertTrue(alvo.is_active)
@@ -229,8 +229,8 @@ class ResetDeSenhaTests(TestCase):
         self.assertTrue(solicitante.check_password(senha))
         self.assertTrue(solicitante.deve_trocar_senha)
         texto = '\n'.join(logs.output)
-        self.assertIn(f'Senha de "{solicitante.username}"', texto)
-        self.assertIn(f'resetada por "{self.tecnico.username}"', texto)
+        self.assertIn(f'Senha de "{solicitante.matricula}"', texto)
+        self.assertIn(f'resetada por "{self.tecnico.matricula}"', texto)
         self.assertNotIn(senha, texto)
         self.assertNotIn(solicitante.password, texto)  # nem o hash
 
@@ -303,7 +303,7 @@ class AdministradorInicialTests(TestCase):
         self.assertEqual(usuario.perfil, PERFIS.ADMINISTRADOR)
         self.assertTrue(usuario.is_superuser and usuario.is_staff and usuario.is_active)
         self.assertEqual(usuario.email, 'admin@exemplo.com')
-        self.assertIn('criado', saida)
+        self.assertIn(f'entre com a matrícula {usuario.matricula}', saida)
         self.assertNotIn('Senha-inicial-2026', '\n'.join(logs.output))
 
     def test_nao_sobrescreve_senha_nem_dados_de_conta_existente(self):
@@ -379,7 +379,8 @@ class SecretKeyTests(SimpleTestCase):
 
     def importar_settings(self, **ambiente):
         """Importa config.settings num processo novo com estas variáveis de ambiente (têm prioridade sobre o .env)."""
-        env = {**os.environ, 'DEBUG': 'False', 'ALLOWED_HOSTS': 'localhost', **ambiente}
+        env = {**os.environ, 'DEBUG': 'False', 'ALLOWED_HOSTS': 'localhost',
+               'DATABASE_URL': 'postgresql://u:s@localhost:5432/banco', **ambiente}
         return subprocess.run(
             [sys.executable, '-c', 'import config.settings'],
             cwd=settings.BASE_DIR, env=env, capture_output=True, text=True, timeout=60,
@@ -402,4 +403,10 @@ class SecretKeyTests(SimpleTestCase):
         resultado = self.importar_settings(SECRET_KEY=get_random_secret_key())
 
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_settings_em_producao_sem_banco_nao_sobe(self):
+        resultado = self.importar_settings(SECRET_KEY=get_random_secret_key(), DATABASE_URL='', DB_NAME='')
+
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn('Defina DATABASE_URL', resultado.stderr)
 

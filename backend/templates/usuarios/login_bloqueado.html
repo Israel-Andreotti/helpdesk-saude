@@ -9,7 +9,7 @@
             <div class="hd-login-icon"><i class="bi bi-lock"></i></div>
             <h1 class="h4 mb-3">Acesso temporariamente bloqueado</h1>
             <p class="text-muted-hd">
-                Foram {{ failure_limit }} tentativas com senha errada{% if username %} para o usuário <strong>{{ username }}</strong>{% endif %}.
+                Foram {{ failure_limit }} tentativas com senha errada{% if username %} para a matrícula <strong>{{ username }}</strong>{% endif %}.
                 Por segurança, novas tentativas estão bloqueadas{% if cooloff_timedelta %} por {{ cooloff_timedelta|duracao }}{% endif %}.
             </p>
             <p class="text-muted-hd mb-4">Esqueceu a senha? Peça à equipe de TI para redefini-la.</p>

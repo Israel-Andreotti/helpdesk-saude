@@ -179,6 +179,30 @@
     </div>
 </div>
 
+{% if dados.sla_fornecedor %}
+<div class="hd-card mb-4">
+    <h2 class="h6 mb-3">Uso do SLA</h2>
+    {% include 'chamados/_sla_proporcao.html' with p=dados.sla_fornecedor %}
+    <details class="mt-2 small">
+        <summary class="text-muted-hd">{{ dados.chamados_fornecedor }} chamado{{ dados.chamados_fornecedor|pluralize }}</summary>
+        <table class="table table-sm mt-2 mb-0">
+            <thead><tr><th>Chamado</th><th class="text-end">Aguardando fornecedor</th><th class="text-end">SLA consumido</th><th class="text-end">Proporção</th><th>SLA</th></tr></thead>
+            <tbody>
+                {% for ch in dados.maiores_esperas_fornecedor %}{% with p=ch.sla_proporcao_fornecedor %}
+                <tr>
+                    <td><a href="{% url 'chamados:detail' ch.pk %}">{{ ch.codigo }}</a> {{ ch.titulo }}</td>
+                    <td class="text-end">{{ p.fornecedor|duracao }}</td>
+                    <td class="text-end">{{ p.consumido|duracao }}</td>
+                    <td class="text-end">{{ p.rotulo }}</td>
+                    <td>{% if ch.fechado_no_prazo %}Dentro{% elif ch.fechado_no_prazo is False %}Violado{% else %}—{% endif %}</td>
+                </tr>
+                {% endwith %}{% endfor %}
+            </tbody>
+        </table>
+    </details>
+</div>
+{% endif %}
+
 <div class="viz-root">
     <div class="hd-card mb-4">
         <h2 class="h6 mb-3">Volume de chamados — abertos × fechados {% if dados.volume.por_mes %}por mês{% else %}por dia{% endif %}</h2>

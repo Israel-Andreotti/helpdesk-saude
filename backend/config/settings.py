@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 from datetime import timedelta
 from pathlib import Path
 from decouple import Csv, config
+from django.core.exceptions import ImproperlyConfigured
 
 from config.seguranca import obter_secret_key
 
@@ -75,6 +76,7 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
+    'whitenoise.runserver_nostatic',  # no runserver, o navegador confere o CSS/JS a cada carga (sem Ctrl+F5)
     'django.contrib.staticfiles',
     'axes',
 
@@ -137,18 +139,24 @@ if DATABASE_URL:
         # conn_health_checks: testa a conexão persistente antes de reusar (o banco pode tê-la fechado).
         'default': dj_database_url.parse(DATABASE_URL, conn_max_age=600, conn_health_checks=True)
     }
-else:
-    # Desenvolvimento local: PostgreSQL configurado pelas variáveis DB_* do .env.
+elif config('DB_NAME', default=None):
+    # PostgreSQL configurado pelas variáveis DB_* (CI ou um Postgres local).
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
-            'NAME': config('DB_NAME', default='tcc_chamados'),
+            'NAME': config('DB_NAME'),
             'USER': config('DB_USER', default='postgres'),
             'PASSWORD': config('DB_PASSWORD', default='postgres'),
             'HOST': config('DB_HOST', default='localhost'),
             'PORT': config('DB_PORT', default='5432'),
         }
     }
+elif DEBUG:
+    # Desenvolvimento local sem configuração: SQLite num arquivo ao lado do manage.py.
+    DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': BASE_DIR / 'db.sqlite3'}}
+else:
+    # Em produção o disco do host é apagado a cada deploy: sem banco configurado, não sobe.
+    raise ImproperlyConfigured('Defina DATABASE_URL (ou as variáveis DB_*) quando DEBUG=False.')
 
 AUTH_USER_MODEL = 'usuarios.Usuario'
 
@@ -159,6 +167,7 @@ AUTHENTICATION_BACKENDS = [
 
 # Proteção contra força bruta no login (django-axes): 5 senhas erradas seguidas para o mesmo
 # usuário a partir do mesmo IP bloqueiam novas tentativas por 15 minutos. Um login certo zera a conta.
+AXES_USERNAME_FORM_FIELD = 'username'  # nome do campo no formulário de login, que recebe a matrícula
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
 AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
