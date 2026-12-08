@@ -3,7 +3,7 @@ clicando ao mesmo tempo."""
 
 import threading
 import time
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.db import connection
 from django.test import TestCase, TransactionTestCase
@@ -83,6 +83,7 @@ class AtribuirChamadoTests(TestCase):
         self.assertIn('Selecione um técnico válido para atribuir o chamado.', mensagens(resposta))
 
 
+@skipUnless(connection.vendor == 'postgresql', 'trava de linha só existe no PostgreSQL')
 class AtribuirChamadoConcorrenciaTests(TransactionTestCase):
     """Condição de corrida: dois técnicos clicam "Atribuir a mim" ao mesmo tempo. Cada requisição roda
     numa thread com a sua própria conexão ao PostgreSQL, e um atraso dentro do save() alarga a janela

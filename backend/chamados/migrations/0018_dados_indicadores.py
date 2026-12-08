@@ -7,6 +7,8 @@
 - atribuido_em, reaberturas e avaliacao não têm como ser recuperados: valem a partir de agora.
 """
 
+from datetime import timedelta
+
 from django.db import migrations, models
 from django.db.models import F, OuterRef, Q, Subquery
 
@@ -31,7 +33,7 @@ def preencher_antigos(apps, schema_editor):
     encerrados.filter(resolvido_em__gt=F('prazo_sla')).update(resolvido_no_prazo=False)
 
     Chamado.objects.filter(
-        Q(status='aguardando_solicitante') | Q(sla_tempo_pausado__gt='0 seconds')
+        Q(status='aguardando_solicitante') | Q(sla_tempo_pausado__gt=timedelta(0))
     ).update(pediu_info=True)
 
 

@@ -128,10 +128,13 @@ def colunas_fila(usuario=None):
 
 
 class Segundos(Func):
-    """Duração (interval do PostgreSQL) em segundos."""
+    """Duração em segundos (no PostgreSQL é um interval; no SQLite, microssegundos)."""
 
     template = 'EXTRACT(EPOCH FROM %(expressions)s)'
     output_field = FloatField()
+
+    def as_sqlite(self, compiler, connection, **extra):
+        return super().as_sql(compiler, connection, template='(%(expressions)s) / 1000000.0', **extra)
 
 
 def anotacao_sla_consumido():

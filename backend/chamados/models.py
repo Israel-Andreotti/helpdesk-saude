@@ -47,8 +47,8 @@ DESCRICAO_IMPACTO_EQUIPE = {
 
 
 # Código de exibição do chamado: prefixo do tipo + número sequencial próprio de cada tipo
-# (INC000001, REQ000001...). Os números vêm de sequências do PostgreSQL (criadas na migration
-# 0021), seguras para aberturas simultâneas. O id interno (pk) continua sendo usado em URLs e FKs.
+# (INC000001, REQ000001...). No PostgreSQL os números vêm de sequências (criadas na migration
+# 0021), seguras para aberturas simultâneas; no SQLite local, do maior código já usado. O id interno (pk) continua sendo usado em URLs e FKs.
 PREFIXO_CODIGO = {TipoChamado.INCIDENTE: 'INC', TipoChamado.REQUISICAO: 'REQ'}
 SEQUENCIA_CODIGO = {TipoChamado.INCIDENTE: 'chamados_codigo_inc_seq', TipoChamado.REQUISICAO: 'chamados_codigo_req_seq'}
 DIGITOS_CODIGO = 6
@@ -59,6 +59,10 @@ def formatar_codigo(tipo, numero):
 
 
 def proximo_codigo(tipo):
+    if connection.vendor != 'postgresql':
+        ultimo = (Chamado.objects.filter(codigo__startswith=PREFIXO_CODIGO[tipo])
+                  .aggregate(m=models.Max('codigo'))['m'])
+        return formatar_codigo(tipo, int(ultimo[len(PREFIXO_CODIGO[tipo]):]) + 1 if ultimo else 1)
     with connection.cursor() as cursor:
         cursor.execute('SELECT nextval(%s)', [SEQUENCIA_CODIGO[tipo]])
         return formatar_codigo(tipo, cursor.fetchone()[0])

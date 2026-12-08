@@ -379,7 +379,8 @@ class SecretKeyTests(SimpleTestCase):
 
     def importar_settings(self, **ambiente):
         """Importa config.settings num processo novo com estas variáveis de ambiente (têm prioridade sobre o .env)."""
-        env = {**os.environ, 'DEBUG': 'False', 'ALLOWED_HOSTS': 'localhost', **ambiente}
+        env = {**os.environ, 'DEBUG': 'False', 'ALLOWED_HOSTS': 'localhost',
+               'DATABASE_URL': 'postgresql://u:s@localhost:5432/banco', **ambiente}
         return subprocess.run(
             [sys.executable, '-c', 'import config.settings'],
             cwd=settings.BASE_DIR, env=env, capture_output=True, text=True, timeout=60,
@@ -402,4 +403,10 @@ class SecretKeyTests(SimpleTestCase):
         resultado = self.importar_settings(SECRET_KEY=get_random_secret_key())
 
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_settings_em_producao_sem_banco_nao_sobe(self):
+        resultado = self.importar_settings(SECRET_KEY=get_random_secret_key(), DATABASE_URL='', DB_NAME='')
+
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn('Defina DATABASE_URL', resultado.stderr)
 
