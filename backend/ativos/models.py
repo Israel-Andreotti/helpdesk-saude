@@ -96,8 +96,8 @@ class Ativo(models.Model):
             .values_list('patrimonio', flat=True)
             .first()
         )
-        proximo = int(ultimo) + 1 if ultimo else 100001
-        return str(proximo)
+        # Nunca abaixo de 100001: patrimônios importados como "004512" não puxam a sequência para baixo.
+        return str(max(int(ultimo) + 1 if ultimo else 0, 100001))
 
     def save(self, *args, **kwargs):
         if not self.patrimonio:

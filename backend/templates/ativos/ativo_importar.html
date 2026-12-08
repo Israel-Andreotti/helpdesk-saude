@@ -1,0 +1,115 @@
+{% extends 'base.html' %}
+{% block title %}Importar ativos{% endblock %}
+{% block content %}
+<div class="container-xl px-0">
+<a href="{% url 'ativos:list' %}" class="text-decoration-none small text-muted-hd"><i class="bi bi-arrow-left"></i> Ativos</a>
+<h1 class="h3 mt-1 mb-3"><i class="bi bi-upload"></i> Importar ativos</h1>
+
+{% if validacao and validacao.erros %}
+<div class="alert alert-danger" role="alert">
+    <strong>Nada foi importado.</strong> Corrija a planilha e envie de novo.
+</div>
+<div class="hd-card p-0 table-responsive mb-3">
+    <table class="table hd-table hd-lista align-middle mb-0">
+        <thead><tr><th class="ps-3 text-end" style="width: 6rem">Linha</th><th class="pe-3">Problema</th></tr></thead>
+        <tbody>
+            {% for linha, erro in validacao.erros %}
+            <tr><td class="ps-3 text-end hd-codigo">{{ linha }}</td><td class="pe-3">{{ erro }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% elif validacao %}
+{% with r=validacao.resumo %}
+<div class="hd-card mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+        <div>
+            <h2 class="h5 mb-1">{{ r.total }} ativo{{ r.total|pluralize }} pronto{{ r.total|pluralize }} para importar</h2>
+            <div class="small text-muted-hd">{{ arquivo }}</div>
+        </div>
+        <form method="post" class="d-flex gap-2">
+            {% csrf_token %}
+            <a href="{% url 'ativos:importar' %}" class="btn btn-outline-secondary">Cancelar</a>
+            <button type="submit" name="confirmar" value="1" class="btn btn-primary"><i class="bi bi-check-circle"></i> Importar {{ r.total }} ativo{{ r.total|pluralize }}</button>
+        </form>
+    </div>
+    <dl class="hd-importar-resumo mt-3 mb-0">
+        <div><dt>Estoque da TI</dt><dd>{{ r.estoque }}</dd></div>
+        <div><dt>Em setores</dt><dd>{{ r.setores }}</dd></div>
+        <div><dt>Com funcionários</dt><dd>{{ r.funcionarios }}</dd></div>
+        <div><dt>Patrimônios gerados</dt><dd>{{ r.patrimonios_gerados }}</dd></div>
+    </dl>
+    {% if validacao.marcas_novas or validacao.modelos_novos %}
+    <div class="alert alert-warning small mt-3 mb-0">
+        {% if validacao.marcas_novas %}<div><strong>Marcas novas:</strong> {{ validacao.marcas_novas|join:", " }}</div>{% endif %}
+        {% if validacao.modelos_novos %}<div><strong>Modelos novos:</strong> {{ validacao.modelos_novos|join:", " }}</div>{% endif %}
+    </div>
+    {% endif %}
+</div>
+<div class="hd-card p-0 table-responsive mb-3">
+    <table class="table hd-table hd-lista align-middle mb-0">
+        <thead>
+            <tr>
+                <th class="ps-3 text-end">Linha</th>
+                <th>Patrimônio</th>
+                <th>Equipamento</th>
+                <th>Nº de série</th>
+                <th>Hostname</th>
+                <th>Situação</th>
+                <th class="pe-3">Lotação</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for a in validacao.prontos|slice:":100" %}
+            <tr>
+                <td class="ps-3 text-end text-muted-hd">{{ a.linha }}</td>
+                <td class="hd-codigo">{% if a.patrimonio %}{{ a.patrimonio }}{% else %}<span class="text-muted-hd fst-italic">gerado</span>{% endif %}</td>
+                <td>{{ a.marca }} {{ a.modelo }} <span class="text-muted-hd">{{ a.tipo_display }}</span></td>
+                <td>{{ a.numero_serie|default:"—" }}</td>
+                <td>{{ a.hostname|default:"—" }}</td>
+                <td>{{ a.status_display }}</td>
+                <td class="pe-3">{{ a.lotacao }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if r.total > 100 %}<div class="small text-muted-hd px-3 py-2 border-top">Mostrando 100 de {{ r.total }}.</div>{% endif %}
+</div>
+{% endwith %}
+{% endif %}
+
+{% if not validacao or validacao.erros %}
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="hd-card h-100">
+            <form method="post" enctype="multipart/form-data">
+                {% csrf_token %}
+                <label class="form-label fw-semibold" for="{{ form.arquivo.id_for_label }}">Planilha (.xlsx ou .csv)</label>
+                {{ form.arquivo }}
+                {% if form.arquivo.errors %}<div class="text-danger small mt-1">{{ form.arquivo.errors|join:" " }}</div>{% endif %}
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-eye"></i> Ver prévia</button>
+                    <a href="{% url 'ativos:importar_modelo' %}" class="btn btn-outline-secondary"><i class="bi bi-download"></i> Baixar planilha modelo</a>
+                </div>
+            </form>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="hd-card p-0 table-responsive h-100">
+            <table class="table hd-table align-middle mb-0 small">
+                <thead><tr><th class="ps-3">Coluna</th><th class="pe-3">Preenchimento</th></tr></thead>
+                <tbody>
+                    <tr><td class="ps-3 fw-semibold">Marca, Modelo</td><td class="pe-3">Obrigatórias</td></tr>
+                    <tr><td class="ps-3 fw-semibold">Tipo</td><td class="pe-3">Notebook, Desktop, Monitor, Celular, Impressora ou Outro</td></tr>
+                    <tr><td class="ps-3 fw-semibold">Patrimônio</td><td class="pe-3">Vazio: gerado pelo sistema</td></tr>
+                    <tr><td class="ps-3 fw-semibold">Nº de série, Hostname</td><td class="pe-3">Opcionais</td></tr>
+                    <tr><td class="ps-3 fw-semibold">Situação</td><td class="pe-3">Em uso, Disponível, Em manutenção ou Danificado</td></tr>
+                    <tr><td class="ps-3 fw-semibold">Setor <span class="fw-normal text-muted-hd">ou</span> Matrícula</td><td class="pe-3">Vazios: estoque da TI</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

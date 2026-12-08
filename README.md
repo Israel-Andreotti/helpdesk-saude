@@ -54,6 +54,9 @@ nem frontend separado.
 - Cadastro com número de patrimônio automático; cada ativo fica em um setor **ou** com um funcionário.
 - Marca e modelo padronizados (listas pesquisáveis com cascata marca → modelo); só administradores
   cadastram marcas/modelos novos.
+- **Importação de planilha** (administrador): envie a base de ativos em .xlsx ou .csv, veja a prévia
+  com os erros por linha ou o resumo (marcas e modelos novos incluídos) e confirme. Tudo ou nada;
+  há uma planilha modelo para baixar.
 - **Cadastro em lote**: informe a quantidade (e, se quiser, os números de série) e todos entram no
   estoque da TI com patrimônios em sequência.
 - Movimentação pelo chamado: transferência, empréstimo, manutenção, recolhimento ou substituição por um
@@ -114,7 +117,8 @@ docs/melhorias-itil.md   # análise ITIL: o que já atende e melhorias propostas
 
 ## Rodando localmente
 
-Pré-requisitos: **Python 3.11** e **PostgreSQL 14+**.
+Pré-requisito: **Python 3.11+**. Localmente o banco é um arquivo SQLite (`backend/db.sqlite3`), criado
+pelo `migrate`; para usar um PostgreSQL, preencha as variáveis `DB_*` no `.env`.
 
 ```bash
 # na raiz do projeto
@@ -125,9 +129,8 @@ source venv/bin/activate       # Linux/Mac
 
 cd backend
 pip install -r requirements-dev.txt   # dependências da aplicação + ferramentas de teste
-cp .env.example .env                  # ajuste as credenciais do PostgreSQL
-createdb tcc_chamados                 # ou crie o banco pelo pgAdmin
-python manage.py migrate
+cp .env.example .env
+python manage.py migrate              # cria o db.sqlite3 com os dados iniciais
 python manage.py createsuperuser      # escolha uma matrícula livre de 6 números (ex.: 100100)
 python manage.py runserver
 ```
@@ -147,7 +150,7 @@ chamados e usuários de demonstração.
 | `SECRET_KEY` | Chave secreta do Django. Com `DEBUG=False` é obrigatória e forte (50+ caracteres), senão o Django não sobe | valor de desenvolvimento (só com `DEBUG=True`) |
 | `DEBUG` | Modo de desenvolvimento | `True` |
 | `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` | Domínios aceitos | `localhost,127.0.0.1` / vazio |
-| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | PostgreSQL local | `tcc_chamados`, `postgres`, `postgres`, `localhost`, `5432` |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | PostgreSQL local (sem `DB_NAME`, usa SQLite) | vazio, `postgres`, `postgres`, `localhost`, `5432` |
 | `DATABASE_URL` | Banco de produção; tem prioridade sobre as `DB_*` | — |
 | `LOGIN_RAPIDO` | Só para testes locais: botões "Entrar como..." sem senha. Só funciona com `DEBUG=True` | `False` |
 | `SESSAO_INATIVIDADE_MINUTOS` | Minutos sem uso até a sessão expirar | `30` |
@@ -158,7 +161,7 @@ chamados e usuários de demonstração.
 
 ```bash
 cd backend
-python manage.py test                              # suíte completa (precisa do PostgreSQL local)
+python manage.py test                              # suíte completa
 python manage.py test tests.chamados.test_sla      # um módulo
 coverage run manage.py test && coverage report     # com cobertura
 ```

@@ -6,6 +6,7 @@
     <h1 class="h3 m-0"><i class="bi bi-pc-display"></i> Ativos</h1>
     <div class="d-flex gap-2">
         <a href="{% url 'ativos:emprestimos' %}" class="btn btn-outline-primary"><i class="bi bi-calendar-check"></i> Empréstimos</a>
+        {% if user.perfil == 'administrador' %}<a href="{% url 'ativos:importar' %}" class="btn btn-outline-primary"><i class="bi bi-upload"></i> Importar</a>{% endif %}
         <a href="{% url 'ativos:cadastrar' %}" class="btn btn-primary"><i class="bi bi-plus-circle"></i> Cadastrar ativo</a>
     </div>
 </div>

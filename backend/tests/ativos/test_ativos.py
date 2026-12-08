@@ -38,6 +38,12 @@ class AtivoModelTests(TestCase):
 
         self.assertEqual(int(criar_ativo().patrimonio), int(anterior.patrimonio) + 1)
 
+    def test_patrimonio_importado_com_zeros_a_esquerda_nao_baixa_a_sequencia(self):
+        Ativo.objects.all().delete()
+        criar_ativo(patrimonio='004512')
+
+        self.assertEqual([criar_ativo().patrimonio, criar_ativo().patrimonio], ['100001', '100002'])
+
     def test_marca_vem_do_modelo(self):
         ativo = criar_ativo(marca='Lenovo', modelo='ThinkPad E14')
 

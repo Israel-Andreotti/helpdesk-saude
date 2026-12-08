@@ -3,6 +3,12 @@ from django.db import transaction
 
 from .models import Ativo, Marca, Modelo
 
+class ImportarAtivosForm(forms.Form):
+    arquivo = forms.FileField(
+        label='Planilha', widget=forms.FileInput(attrs={'class': 'form-control', 'accept': '.xlsx,.csv'}),
+    )
+
+
 # Valor enviado pelo select (Tom Select) quando o administrador digita uma marca/modelo que não existe.
 PREFIXO_NOVO = 'novo:'
 

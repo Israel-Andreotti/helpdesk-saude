@@ -1708,3 +1708,22 @@ button.hd-acao-hover { border: 0; background: transparent; }
     z-index: 1090;
     margin-top: 3.5rem;
 }
+
+/* Importação de ativos: números da prévia. */
+.hd-importar-resumo {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 2rem;
+}
+
+.hd-importar-resumo dt {
+    font-weight: 400;
+    font-size: .8rem;
+    color: var(--hd-text-muted);
+}
+
+.hd-importar-resumo dd {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 600;
+}

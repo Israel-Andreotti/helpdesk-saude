@@ -2,7 +2,8 @@ from django.contrib import messages
 from django.db import transaction
 from django.db.models import F, OuterRef, ProtectedError, Q, Subquery
 from django.db.models.functions import Coalesce
-from django.shortcuts import get_object_or_404, redirect
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.generic import CreateView, DetailView, ListView, UpdateView, View
@@ -10,7 +11,8 @@ from django.views.generic import CreateView, DetailView, ListView, UpdateView, V
 from core.mixins import AdministradorRequiredMixin, AtendenteRequiredMixin, BuscaObrigatoriaMixin
 from usuarios.models import Setor
 
-from .forms import AtivoCadastroForm, AtivoEditarForm
+from . import importacao
+from .forms import AtivoCadastroForm, AtivoEditarForm, ImportarAtivosForm
 from .models import Ativo, Modelo, MovimentacaoAtivo
 from .servicos import MovimentacaoInvalida, buscar, cadastrar, devolver, prorrogar
 
@@ -101,6 +103,55 @@ class AtivoCadastroView(AtendenteRequiredMixin, MarcaModeloViewMixin, CreateView
             self.request, f'{len(ativos)} ativos cadastrados: patrimônios {ativos[0].patrimonio} a {ativos[-1].patrimonio}.'
         )
         return redirect(f'{self.success_url}?buscar=1&ordem=recentes')
+
+
+class AtivoImportarView(AdministradorRequiredMixin, View):
+    """Importa uma base de ativos de uma planilha: envia → prévia (erros ou resumo) → confirma. As linhas
+    lidas ficam na sessão até a confirmação, que valida tudo de novo antes de gravar."""
+
+    template_name = 'ativos/ativo_importar.html'
+    CHAVE_SESSAO = 'importacao_ativos'
+
+    def get(self, request):
+        return render(request, self.template_name, {'form': ImportarAtivosForm(), 'colunas': importacao.COLUNAS})
+
+    def post(self, request):
+        if 'confirmar' in request.POST:
+            return self.confirmar(request)
+        form = ImportarAtivosForm(request.POST, request.FILES)
+        contexto = {'form': form, 'colunas': importacao.COLUNAS}
+        if form.is_valid():
+            try:
+                linhas = importacao.ler(form.cleaned_data['arquivo'])
+            except importacao.PlanilhaInvalida as erro:
+                form.add_error('arquivo', str(erro))
+            else:
+                validacao = importacao.validar(linhas)
+                if not validacao.erros:
+                    request.session[self.CHAVE_SESSAO] = linhas
+                contexto.update(validacao=validacao, arquivo=form.cleaned_data['arquivo'].name)
+        return render(request, self.template_name, contexto)
+
+    def confirmar(self, request):
+        linhas = request.session.pop(self.CHAVE_SESSAO, None)
+        if not linhas:
+            messages.error(request, 'Envie a planilha de novo.')
+            return redirect('ativos:importar')
+        validacao = importacao.validar(linhas)
+        if validacao.erros:  # o banco mudou depois da prévia
+            return render(request, self.template_name, {
+                'form': ImportarAtivosForm(), 'colunas': importacao.COLUNAS, 'validacao': validacao,
+            })
+        ativos = importacao.importar(validacao.prontos)
+        messages.info(request, f'{len(ativos)} ativo{"s" if len(ativos) != 1 else ""} importado{"s" if len(ativos) != 1 else ""}.')
+        return redirect(f"{reverse_lazy('ativos:list')}?buscar=1&ordem=recentes")
+
+
+class AtivoImportarModeloView(AdministradorRequiredMixin, View):
+    def get(self, request):
+        resposta = HttpResponse(importacao.planilha_modelo(), content_type='text/csv; charset=utf-8')
+        resposta['Content-Disposition'] = 'attachment; filename="modelo-importacao-ativos.csv"'
+        return resposta
 
 
 class AtivoEditarView(AtendenteRequiredMixin, MarcaModeloViewMixin, UpdateView):
